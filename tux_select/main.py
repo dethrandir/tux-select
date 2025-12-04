@@ -1,4 +1,4 @@
-import subprocess
+import argparse
 import os
 from google import genai
 from google.genai import types
@@ -105,7 +105,7 @@ def run_prompt_mode():
 
 
 def run_image_and_prompt_mode():
-    user_prompt = get_prompt_dialog("Prompt", "Ek yorum/istek:", "")
+    user_prompt = get_prompt_dialog("Prompt", "Enter your request:", "")
     text, err = generate_response(
         mode=Mode.IMAGE_AND_PROMPT,
         image_path=path,
@@ -121,13 +121,16 @@ def remove_screenshot_file():
         print(f"Error: Failed to remove the screenshot file: {e}")
 
 def main():
+    print("ARGV:", sys.argv)
 
     #default mode
     mode = "image"
 
-    if len(sys.argv) > 1:
-        if sys.argv[1] == "--mode" and len(sys.argv) > 2:
-            mode = sys.argv[2].lower()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--mode", type=str, default="image")
+    args = parser.parse_args()
+
+    mode = args.mode.lower().strip()
 
     mode_enum = mode_map.get(mode, None)
     if mode_enum is None:
