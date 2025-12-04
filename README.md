@@ -36,6 +36,9 @@ The following must be installed on your system:
 Install Python dependencies:
 
 ``` bash
+python3 -m venv venv
+source venv/bin/activate
+
 pip install -r requirements.txt
 ```
 
@@ -60,6 +63,7 @@ echo "YOUR_API_KEY_HERE" > ~/.gemini_api_key
 The main runner script:
 
 ``` bash
+chmod +x run_tux.sh
 ./run_tux.sh --mode <image|prompt|image_and_prompt>
 ```
 
@@ -120,7 +124,7 @@ Target command:
 
 ## 📄 License
 
-MIT License.
+This project is licensed under the GPL License. See the [LICENSE](LICENSE) file for details.
 
 ------------------------------------------------------------------------
 
