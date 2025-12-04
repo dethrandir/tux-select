@@ -31,7 +31,7 @@ def check_dependencies() -> bool:
     except:
         return False
     
-packages = ['kdialog', 'spectacle']
+packages = ['spectacle']
 undetected_packages = []
     
 def find_google_api_key() -> bool:
