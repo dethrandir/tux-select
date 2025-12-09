@@ -1,3 +1,4 @@
+#main.py
 import argparse
 import os
 from google import genai
@@ -21,7 +22,9 @@ mode_map = {
     "image_and_prompt": Mode.IMAGE_AND_PROMPT
 }
 
-def get_system_prompt(mode: Mode, lang: str = "tr") -> str:
+def get_system_prompt(mode: Mode, lang: str | None = None) -> str:
+    if lang is None:
+        lang = get_system_language_code()
     if mode == Mode.IMAGE:
         return system_prompts["image"].get(lang, system_prompts["image"]["en"])
 
@@ -41,7 +44,7 @@ def get_system_prompt(mode: Mode, lang: str = "tr") -> str:
 
 def generate_response(
     mode: Mode,
-    lang: str = "tr",
+    lang: str | None = None,
     image_path: str | None = None,
     user_prompt: str | None = None
 ) -> tuple[str | None, str | None]:
@@ -121,7 +124,7 @@ def remove_screenshot_file():
         print(f"Error: Failed to remove the screenshot file: {e}")
 
 def main():
-    print("ARGV:", sys.argv)
+    #print("ARGV:", sys.argv)
 
     #default mode
     mode = "image"
