@@ -818,24 +818,480 @@ body,
   border-color: transparent;
 }
 
-/* Placeholder shell for Settings & Onboarding (replaced in Task 10) */
-.ts-placeholder-shell {
+/* Floating Settings & Onboarding Glass Card */
+.ts-panel-shell {
   width: 100%;
   height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
-  background: var(--glass-bg);
+  padding: 16px;
+  background: transparent;
 }
 
-.ts-placeholder-card {
-  padding: 20px 24px;
+.ts-glass-card {
+  width: 460px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
+  display: flex;
+  flex-direction: column;
   border-radius: var(--radius-bubble);
   background: var(--glass-bg-elevated);
-  border: 1px solid var(--glass-border);
+  border: 1px solid var(--glass-border-strong);
   box-shadow: var(--glass-highlight), var(--shadow-float);
   backdrop-filter: var(--glass-blur);
   color: var(--text-primary);
+  overflow: hidden;
+  animation: cardMorph 260ms var(--spring) both;
+}
+
+.ts-onboarding-card {
+  width: 440px;
+}
+
+.ts-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.ts-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ts-card-title {
+  margin: 0;
   font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+.ts-card-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ts-saved-badge {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--success);
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--success-soft);
+  border: 1px solid rgba(74, 222, 128, 0.28);
+  animation: bubbleIn 180ms var(--spring) both;
+}
+
+.ts-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--glass-border);
+  background: var(--glass-bg-subtle);
+}
+
+.ts-tab-btn {
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition:
+    color 140ms ease,
+    background 140ms ease,
+    border-color 140ms ease;
+}
+
+.ts-tab-btn:hover {
+  color: var(--text-primary);
+  background: var(--glass-bg-subtle);
+}
+
+.ts-tab-btn.is-active {
+  color: var(--text-primary);
+  background: var(--glass-bg);
+  border-color: var(--glass-border-strong);
+  box-shadow: var(--glass-highlight);
+}
+
+.ts-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--glass-border-strong) transparent;
+}
+
+.ts-card-body::-webkit-scrollbar {
+  width: 5px;
+}
+
+.ts-card-body::-webkit-scrollbar-thumb {
+  background: var(--glass-border-strong);
+  border-radius: var(--radius-pill);
+}
+
+.ts-field-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+}
+
+.ts-field-col {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ts-field-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.ts-input,
+.ts-select {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12.5px;
+  outline: none;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease;
+}
+
+.ts-field-row .ts-input,
+.ts-field-row .ts-select {
+  max-width: 245px;
+}
+
+.ts-input:focus,
+.ts-select:focus {
+  border-color: var(--accent);
+}
+
+.ts-input::placeholder {
+  color: var(--text-muted);
+}
+
+.ts-input-mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.ts-input-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.ts-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+}
+
+.ts-seg-btn {
+  padding: 4px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    color 130ms ease,
+    background 130ms ease;
+}
+
+.ts-seg-btn:hover {
+  color: var(--text-primary);
+}
+
+.ts-seg-btn.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.ts-switch {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--glass-border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--glass-bg-subtle);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background 150ms ease,
+    border-color 150ms ease;
+}
+
+.ts-switch.is-on {
+  background: var(--accent);
+  border-color: transparent;
+}
+
+.ts-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 160ms var(--spring);
+}
+
+.ts-switch.is-on .ts-switch-thumb {
+  transform: translateX(16px);
+}
+
+.ts-slider-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 245px;
+  max-width: 100%;
+}
+
+.ts-slider {
+  flex: 1;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.ts-slider-val {
+  min-width: 36px;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.ts-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.ts-status-pill.is-success {
+  color: var(--success);
+  background: var(--success-soft);
+  border-color: rgba(74, 222, 128, 0.3);
+}
+
+.ts-status-pill.is-error {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: rgba(248, 113, 113, 0.3);
+}
+
+.ts-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.ts-inline-hint {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg-subtle);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+  user-select: text;
+}
+
+.ts-inline-hint.is-error {
+  border-color: rgba(248, 113, 113, 0.32);
+  background: var(--danger-soft);
+  color: var(--text-primary);
+}
+
+.ts-inline-detail {
+  margin-top: 4px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+.ts-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    transform 140ms var(--spring);
+}
+
+.ts-btn:hover:not(:disabled) {
+  background: var(--glass-bg-subtle);
+  border-color: var(--glass-border-strong);
+}
+
+.ts-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.ts-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ts-btn-primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.ts-btn-primary:hover:not(:disabled) {
+  background: var(--accent-strong);
+  border-color: transparent;
+}
+
+/* Onboarding Stepper & Choices */
+.ts-step-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ts-step-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--glass-border-strong);
+  transition: width 160ms var(--spring), background 160ms ease;
+}
+
+.ts-step-dot.is-active {
+  width: 16px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+
+.ts-step-dot.is-done {
+  background: var(--success);
+}
+
+.ts-step-heading {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ts-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.ts-choice-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  color: var(--text-primary);
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease;
+}
+
+.ts-choice-card:hover {
+  border-color: var(--glass-border-strong);
+}
+
+.ts-choice-card.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.ts-choice-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ts-choice-meta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.ts-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--glass-border);
 }

@@ -1,15 +1,9 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { OnboardingCard } from "./components/OnboardingCard.js";
 import { OverlayApp } from "./components/OverlayApp.js";
+import { SettingsWidget } from "./components/SettingsWidget.js";
 import "./styles/tokens.css";
-
-function PlaceholderView({ title }: { title: string }) {
-  return (
-    <div className="ts-placeholder-shell">
-      <div className="ts-placeholder-card">{title}</div>
-    </div>
-  );
-}
 
 function resolveView(): "overlay" | "settings" | "onboarding" {
   if (typeof window === "undefined") {
@@ -25,10 +19,10 @@ function resolveView(): "overlay" | "settings" | "onboarding" {
 function AppRouter() {
   const view = resolveView();
   if (view === "settings") {
-    return <PlaceholderView title="Settings" />;
+    return <SettingsWidget />;
   }
   if (view === "onboarding") {
-    return <PlaceholderView title="Tux Select Setup" />;
+    return <OnboardingCard />;
   }
   return <OverlayApp />;
 }
