@@ -108,6 +108,7 @@ export class OverlayController {
   private inTriageTurn = false;
   private triageTextBuffer = "";
   private autoListenPending = false;
+  private operationGeneration = 0;
 
   constructor(deps: OverlayControllerDeps) {
     this.deps = deps;
@@ -152,6 +153,7 @@ export class OverlayController {
     interruptActive: boolean;
     closeWindow: boolean;
   }): void {
+    this.operationGeneration += 1;
     this.stopSessionSubscription();
 
     const activeId = this.activeSessionId;
@@ -224,17 +226,19 @@ export class OverlayController {
 
           if (
             update.type === "activity" &&
-            update.activity.phase === "idle" &&
-            this.triageTextBuffer.trim().length > 0
+            (update.activity.phase === "idle" ||
+              update.activity.phase === "error")
           ) {
             const raw = this.triageTextBuffer;
             this.inTriageTurn = false;
             this.triageTextBuffer = "";
-            const triage = parseTriageResponse(raw);
-            this.deps.window.sendSessionUpdate({
-              type: "triage_result",
-              triage,
-            });
+            if (raw.trim().length > 0) {
+              const triage = parseTriageResponse(raw);
+              this.deps.window.sendSessionUpdate({
+                type: "triage_result",
+                triage,
+              });
+            }
           }
         }
 
@@ -246,7 +250,12 @@ export class OverlayController {
   private async startTriageWithPng(
     pngBase64: string,
     config: AppConfig,
+    gen: number,
   ): Promise<void> {
+    if (gen !== this.operationGeneration) {
+      return;
+    }
+
     this.inTriageTurn = true;
     this.triageTextBuffer = "";
     this.deps.window.sendSessionUpdate({
@@ -259,11 +268,18 @@ export class OverlayController {
         pngBase64,
         config,
       });
+      if (gen !== this.operationGeneration) {
+        void this.deps.bridge.interrupt(sessionId).catch(() => {});
+        return;
+      }
       this.activeSessionId = sessionId;
       this.lastSessionId = sessionId;
       this.deps.onStateChange?.({ lastSessionId: this.lastSessionId });
       this.subscribeToSession(sessionId);
     } catch (error) {
+      if (gen !== this.operationGeneration) {
+        return;
+      }
       this.inTriageTurn = false;
       const message = getErrorMessage(error);
       this.deps.window.sendSessionUpdate({ type: "error", message });
@@ -279,25 +295,37 @@ export class OverlayController {
    * and closing any open overlay window prior to capturing the screen.
    */
   async trigger(): Promise<void> {
-    if (this.activeSessionId || this.deps.window.isOpen()) {
-      this.resetTransientSessionState({
-        interruptActive: true,
-        closeWindow: true,
-      });
-    }
+    this.resetTransientSessionState({
+      interruptActive: Boolean(this.activeSessionId),
+      closeWindow: this.deps.window.isOpen(),
+    });
+    const gen = this.operationGeneration;
 
     const config = await this.deps.configStore.load();
+    if (gen !== this.operationGeneration) {
+      return;
+    }
 
     let frozenFrameDataUrl: string | null = null;
     if (config.capture.freezeOnTrigger) {
       try {
         const frame = await this.captureScreen(config);
+        if (gen !== this.operationGeneration) {
+          return;
+        }
         this.currentFrame = frame;
         frozenFrameDataUrl = `data:image/png;base64,${frame.pngBuffer.toString("base64")}`;
       } catch {
+        if (gen !== this.operationGeneration) {
+          return;
+        }
         this.currentFrame = null;
         frozenFrameDataUrl = null;
       }
+    }
+
+    if (gen !== this.operationGeneration) {
+      return;
     }
 
     const payload: OverlayInitPayload = {
@@ -311,21 +339,37 @@ export class OverlayController {
 
     this.latestInitPayload = payload;
     await this.deps.window.open(payload);
+    if (gen !== this.operationGeneration && this.deps.window.isOpen()) {
+      this.deps.window.close();
+    }
   }
 
   /** Handles completion of a drag-selected screen region. */
   async regionSelected(rect: LogicalRect): Promise<void> {
+    const gen = this.operationGeneration;
     const config = await this.deps.configStore.load();
+    if (gen !== this.operationGeneration) {
+      return;
+    }
 
     try {
       let frame = this.currentFrame;
       if (!frame) {
         await this.deps.window.hideForCapture?.();
+        if (gen !== this.operationGeneration) {
+          return;
+        }
         frame = await this.captureScreen(config);
+        if (gen !== this.operationGeneration) {
+          return;
+        }
         this.currentFrame = frame;
       }
 
       const croppedBuffer = await this.deps.cropRegion(frame, rect);
+      if (gen !== this.operationGeneration) {
+        return;
+      }
       const pngBase64 = croppedBuffer.toString("base64");
       this.pendingPngBase64 = pngBase64;
       this.currentFrame = null;
@@ -354,8 +398,11 @@ export class OverlayController {
         return;
       }
 
-      await this.startTriageWithPng(pngBase64, config);
+      await this.startTriageWithPng(pngBase64, config, gen);
     } catch (error) {
+      if (gen !== this.operationGeneration) {
+        return;
+      }
       const message = getErrorMessage(error);
       this.deps.window.sendSessionUpdate({ type: "error", message });
       this.deps.window.sendSessionUpdate({
@@ -390,6 +437,7 @@ export class OverlayController {
     if (!trimmed) {
       return;
     }
+    const gen = this.operationGeneration;
 
     if (this.autoListenPending) {
       this.autoListenPending = false;
@@ -402,6 +450,9 @@ export class OverlayController {
     try {
       if (!this.activeSessionId) {
         const config = await this.deps.configStore.load();
+        if (gen !== this.operationGeneration) {
+          return;
+        }
         const { sessionId } = await this.deps.bridge.startDirectSession({
           text: trimmed,
           ...(this.pendingPngBase64
@@ -409,6 +460,10 @@ export class OverlayController {
             : {}),
           config,
         });
+        if (gen !== this.operationGeneration) {
+          void this.deps.bridge.interrupt(sessionId).catch(() => {});
+          return;
+        }
         this.pendingPngBase64 = null;
         this.activeSessionId = sessionId;
         this.lastSessionId = sessionId;
@@ -421,6 +476,9 @@ export class OverlayController {
       this.inTriageTurn = false;
       await this.deps.bridge.sendFollowUp(this.activeSessionId, trimmed);
     } catch (error) {
+      if (gen !== this.operationGeneration) {
+        return;
+      }
       const message = getErrorMessage(error);
       this.deps.window.sendSessionUpdate({ type: "error", message });
       this.deps.window.sendSessionUpdate({
@@ -435,6 +493,7 @@ export class OverlayController {
     if (!this.autoListenPending) {
       return;
     }
+    const gen = this.operationGeneration;
 
     this.autoListenPending = false;
     this.deps.window.sendSessionUpdate({
@@ -444,8 +503,12 @@ export class OverlayController {
 
     const decision = finalizeAutoListen({ cancelled: true, transcript: "" });
     if (decision.action === "fallback_triage" && this.pendingPngBase64) {
+      const pngBase64 = this.pendingPngBase64;
       const config = await this.deps.configStore.load();
-      await this.startTriageWithPng(this.pendingPngBase64, config);
+      if (gen !== this.operationGeneration) {
+        return;
+      }
+      await this.startTriageWithPng(pngBase64, config, gen);
     }
   }
 
@@ -470,9 +533,16 @@ export class OverlayController {
     audioBytes: Uint8Array,
     mimeType: string,
   ): Promise<{ text: string }> {
+    const gen = this.operationGeneration;
     const config = await this.deps.configStore.load();
+    if (gen !== this.operationGeneration) {
+      return { text: "" };
+    }
     const apiKey = (await this.deps.stt.getApiKey()) ?? undefined;
-    return this.deps.stt.transcribe({
+    if (gen !== this.operationGeneration) {
+      return { text: "" };
+    }
+    const result = await this.deps.stt.transcribe({
       baseUrl: config.voice.baseUrl,
       model: config.voice.model,
       apiKey,
@@ -480,11 +550,15 @@ export class OverlayController {
       audio: audioBytes,
       mimeType,
     });
+    if (gen !== this.operationGeneration) {
+      return { text: "" };
+    }
+    return result;
   }
 
   /** Hands off the active session to OpenCode CLI/Desktop and immediately dismisses the widget. */
   async handoffToOpenCode(): Promise<void> {
-    const sessionId = this.activeSessionId ?? this.lastSessionId;
+    const sessionId = this.activeSessionId;
     if (!sessionId) {
       this.deps.window.sendSessionUpdate({
         type: "error",
@@ -493,9 +567,16 @@ export class OverlayController {
       return;
     }
 
+    const gen = this.operationGeneration;
     try {
       const config = await this.deps.configStore.load();
+      if (gen !== this.operationGeneration) {
+        return;
+      }
       const detected = await this.deps.handoff.detect();
+      if (gen !== this.operationGeneration) {
+        return;
+      }
       const plan = this.deps.handoff.resolvePlan({
         sessionId,
         workspaceDir: config.opencode.workspaceDir,
@@ -509,6 +590,9 @@ export class OverlayController {
         closeWindow: true,
       });
     } catch (error) {
+      if (gen !== this.operationGeneration) {
+        return;
+      }
       const message = getErrorMessage(error);
       this.deps.window.sendSessionUpdate({ type: "error", message });
     }
@@ -521,16 +605,22 @@ export class OverlayController {
       return;
     }
 
-    if (this.activeSessionId || this.deps.window.isOpen()) {
-      this.resetTransientSessionState({
-        interruptActive: true,
-        closeWindow: true,
-      });
-    }
+    this.resetTransientSessionState({
+      interruptActive: Boolean(this.activeSessionId),
+      closeWindow: this.deps.window.isOpen(),
+    });
+    const gen = this.operationGeneration;
 
     const config = await this.deps.configStore.load();
+    if (gen !== this.operationGeneration) {
+      return;
+    }
+
     const messages: WidgetMessage[] =
       await this.deps.bridge.getSessionMessages(targetSessionId);
+    if (gen !== this.operationGeneration) {
+      return;
+    }
 
     this.activeSessionId = targetSessionId;
     this.lastSessionId = targetSessionId;
@@ -549,6 +639,9 @@ export class OverlayController {
     this.latestInitPayload = payload;
     this.subscribeToSession(targetSessionId);
     await this.deps.window.open(payload);
+    if (gen !== this.operationGeneration && this.deps.window.isOpen()) {
+      this.deps.window.close();
+    }
   }
 
   /** Opens the most recent session directly in OpenCode CLI/Desktop from the Tray menu. */

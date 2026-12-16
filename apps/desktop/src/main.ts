@@ -393,7 +393,21 @@ async function startDaemon(): Promise<void> {
       });
 
       await new Promise<void>((resolve) => {
-        win.webContents.once("did-finish-load", () => {
+        let settled = false;
+        const finish = () => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          win.removeListener("closed", onClosed);
+          if (!win.isDestroyed()) {
+            win.webContents.removeListener("did-finish-load", onFinishLoad);
+            win.webContents.removeListener("did-fail-load", onFailLoad);
+          }
+          resolve();
+        };
+
+        const onFinishLoad = () => {
           if (!win.isDestroyed()) {
             if (payload.mode === "select") {
               shapeSync?.resetFullSurface();
@@ -401,9 +415,31 @@ async function startDaemon(): Promise<void> {
             win.show();
             win.focus();
           }
-          resolve();
+          finish();
+        };
+
+        const onFailLoad = (
+          _event: Electron.Event,
+          errorCode: number,
+          errorDescription: string,
+        ) => {
+          console.error(
+            `[tux-select] Overlay failed to load (${errorCode}): ${errorDescription}`,
+          );
+          finish();
+        };
+
+        const onClosed = () => {
+          finish();
+        };
+
+        win.webContents.once("did-finish-load", onFinishLoad);
+        win.webContents.once("did-fail-load", onFailLoad);
+        win.once("closed", onClosed);
+        void win.loadFile(UI_INDEX_PATH).catch((err) => {
+          console.error("[tux-select] Failed to load overlay file:", err);
+          finish();
         });
-        void win.loadFile(UI_INDEX_PATH);
       });
     },
 

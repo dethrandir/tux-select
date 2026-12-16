@@ -13,5 +13,8 @@
     "@tux-select/platform-linux": "*",
     "@tux-select/ui": "*",
     "electron": "^45.8.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.0"
   }
 }

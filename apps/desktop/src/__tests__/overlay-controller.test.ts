@@ -453,4 +453,113 @@ describe("OverlayController", () => {
       expect(preloadSrc).toContain(`${method}:`);
     }
   });
+
+  it("interrupts late-resolving startTriageSession and skips subscribe when dismissed mid-flight", async () => {
+    const h = createHarness();
+    let resolveTriage!: (val: { sessionId: string }) => void;
+    h.bridge.startTriageSession.mockImplementationOnce(
+      () =>
+        new Promise<{ sessionId: string }>((resolve) => {
+          resolveTriage = resolve;
+        }),
+    );
+
+    await h.controller.trigger();
+    const regionPromise = h.controller.regionSelected({
+      x: 10,
+      y: 20,
+      width: 200,
+      height: 150,
+    });
+
+    // Wait for startTriageSession to be invoked while still pending
+    await vi.waitFor(() => {
+      expect(h.bridge.startTriageSession).toHaveBeenCalledTimes(1);
+    });
+
+    h.controller.dismiss();
+    resolveTriage({ sessionId: "sess-late-triage" });
+    await regionPromise;
+
+    expect(h.bridge.interrupt).toHaveBeenCalledWith("sess-late-triage");
+    expect(h.bridge.subscribeSession).not.toHaveBeenCalled();
+    expect(h.controller.getActiveSessionId()).toBeNull();
+  });
+
+  it("does not open the overlay window when dismissed while captureScreen is pending", async () => {
+    const h = createHarness();
+    let resolveCapture!: (frame: CaptureFrame) => void;
+    h.captureProvider.captureActiveMonitor.mockImplementationOnce(
+      () =>
+        new Promise<CaptureFrame>((resolve) => {
+          resolveCapture = resolve;
+        }),
+    );
+
+    const triggerPromise = h.controller.trigger();
+    await vi.waitFor(() => {
+      expect(h.captureProvider.captureActiveMonitor).toHaveBeenCalledTimes(1);
+    });
+
+    h.controller.dismiss();
+    resolveCapture(createFakeFrame());
+    await triggerPromise;
+
+    expect(h.windowAdapter.openMock).not.toHaveBeenCalled();
+    expect(h.windowAdapter.isOpen()).toBe(false);
+    expect(h.controller.getInitialPayload()).toBeNull();
+  });
+
+  it("handoffToOpenCode emits an error and does not launch when activeSessionId is null even if lastSessionId exists", async () => {
+    const h = createHarness();
+
+    await h.controller.trigger();
+    await h.controller.regionSelected({ x: 10, y: 20, width: 200, height: 150 });
+    h.controller.dismiss();
+
+    expect(h.controller.getLastSessionId()).toBe("sess-triage-1");
+    expect(h.controller.getActiveSessionId()).toBeNull();
+
+    // Open a fresh sessionless widget (type-to-skip)
+    await h.controller.trigger();
+    await h.controller.typeToSkip("draft question");
+    h.sentUpdates.length = 0;
+
+    await h.controller.handoffToOpenCode();
+
+    expect(h.handoff.detect).not.toHaveBeenCalled();
+    expect(h.handoff.launch).not.toHaveBeenCalled();
+    expect(h.sentUpdates).toContainEqual({
+      type: "error",
+      message: "No active OpenCode session to hand off yet.",
+    });
+  });
+
+  it("clears inTriageTurn on activity error even when triage buffer is empty", async () => {
+    const h = createHarness();
+
+    await h.controller.trigger();
+    await h.controller.regionSelected({ x: 10, y: 20, width: 200, height: 150 });
+
+    // Error arrives before any triage text tokens
+    h.emitSessionEvent({
+      type: "activity",
+      activity: { phase: "error", detail: "Model failed" },
+    });
+
+    // Follow-up should stream text_delta normally because inTriageTurn was cleared
+    await h.controller.sendMessage("Retry question");
+    h.emitSessionEvent({
+      type: "text_delta",
+      delta: "Answer",
+      messageId: "m-next",
+      ordinal: 0,
+    });
+    expect(h.sentUpdates).toContainEqual({
+      type: "text_delta",
+      delta: "Answer",
+      messageId: "m-next",
+      ordinal: 0,
+    });
+  });
 });
