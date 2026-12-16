@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   acceptGhostSuggestion,
+  applyStreamingMessageUpdate,
   computeWidgetShapeRect,
   renderSafeMarkdown,
   shouldSkipSelectionForKey,
@@ -150,6 +151,47 @@ describe("computeWidgetShapeRect", () => {
       y: 36,
       width: 420,
       height: 180,
+    });
+  });
+});
+
+describe("applyStreamingMessageUpdate", () => {
+  it("keys streaming assistant messages by messageId and ordinal so later parts do not overwrite earlier parts", () => {
+    let messages = applyStreamingMessageUpdate([], {
+      type: "text_delta",
+      messageId: "msg-1",
+      ordinal: 0,
+      delta: "Checking file...",
+    });
+    messages = applyStreamingMessageUpdate(messages, {
+      type: "text_ended",
+      messageId: "msg-1",
+      ordinal: 0,
+      text: "Checking file...",
+    });
+    messages = applyStreamingMessageUpdate(messages, {
+      type: "text_delta",
+      messageId: "msg-1",
+      ordinal: 1,
+      delta: "Found ",
+    });
+    messages = applyStreamingMessageUpdate(messages, {
+      type: "text_delta",
+      messageId: "msg-1",
+      ordinal: 1,
+      delta: "the bug.",
+    });
+
+    expect(messages).toHaveLength(2);
+    expect(messages[0]).toMatchObject({
+      id: "msg-1:0",
+      role: "assistant",
+      text: "Checking file...",
+    });
+    expect(messages[1]).toMatchObject({
+      id: "msg-1:1",
+      role: "assistant",
+      text: "Found the bug.",
     });
   });
 });

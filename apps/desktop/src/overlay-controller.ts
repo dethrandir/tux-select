@@ -38,6 +38,7 @@ export interface OverlayWindowAdapter {
   getScaleFactor(): number;
   getResolvedTheme(mode: "system" | "dark" | "light"): "dark" | "light";
   hideForCapture?(): Promise<void> | void;
+  showAfterCapture?(): Promise<void> | void;
 }
 
 export interface OverlayControllerDeps {
@@ -45,6 +46,7 @@ export interface OverlayControllerDeps {
     OpenCodeBridge,
     | "startTriageSession"
     | "startDirectSession"
+    | "unlockTriageSession"
     | "sendFollowUp"
     | "interrupt"
     | "replyPermission"
@@ -106,6 +108,7 @@ export class OverlayController {
   private lastSessionId: string | null = null;
   private unsubscribeSession: (() => void) | null = null;
   private inTriageTurn = false;
+  private triageUnlockPending = false;
   private triageTextBuffer = "";
   private autoListenPending = false;
   private operationGeneration = 0;
@@ -169,6 +172,7 @@ export class OverlayController {
     this.currentFrame = null;
     this.pendingPngBase64 = null;
     this.inTriageTurn = false;
+    this.triageUnlockPending = false;
     this.triageTextBuffer = "";
     this.autoListenPending = false;
     this.latestInitPayload = null;
@@ -196,53 +200,76 @@ export class OverlayController {
     return frame;
   }
 
-  private subscribeToSession(sessionId: string): void {
+  private handleSessionEvent(
+    sessionId: string | null,
+    gen: number,
+    update: MappedSessionUpdate,
+  ): void {
+    if (gen !== this.operationGeneration) {
+      return;
+    }
+    if (sessionId !== null && this.activeSessionId !== sessionId) {
+      return;
+    }
+
+    if (this.inTriageTurn) {
+      if (update.type === "text_delta") {
+        this.triageTextBuffer += update.delta;
+        return;
+      }
+
+      if (update.type === "text_ended") {
+        const raw = update.text || this.triageTextBuffer;
+        this.inTriageTurn = false;
+        this.triageTextBuffer = "";
+        const triage = parseTriageResponse(raw);
+        this.deps.window.sendSessionUpdate({
+          type: "triage_result",
+          triage,
+        });
+        return;
+      }
+
+      if (
+        update.type === "activity" &&
+        (update.activity.phase === "idle" ||
+          update.activity.phase === "error")
+      ) {
+        const raw = this.triageTextBuffer;
+        this.inTriageTurn = false;
+        this.triageTextBuffer = "";
+        if (raw.trim().length > 0) {
+          const triage = parseTriageResponse(raw);
+          this.deps.window.sendSessionUpdate({
+            type: "triage_result",
+            triage,
+          });
+        }
+      }
+    }
+
+    if (
+      this.triageUnlockPending &&
+      update.type === "activity" &&
+      (update.activity.phase === "idle" || update.activity.phase === "error")
+    ) {
+      const unlockTarget = sessionId ?? this.activeSessionId;
+      if (unlockTarget) {
+        this.triageUnlockPending = false;
+        void this.deps.bridge.unlockTriageSession(unlockTarget).catch(() => {});
+      }
+    }
+
+    this.deps.window.sendSessionUpdate(update);
+  }
+
+  private subscribeToSession(sessionId: string, gen: number): void {
     this.stopSessionSubscription();
 
     this.unsubscribeSession = this.deps.bridge.subscribeSession(
       sessionId,
       (update: MappedSessionUpdate) => {
-        if (this.activeSessionId !== sessionId) {
-          return;
-        }
-
-        if (this.inTriageTurn) {
-          if (update.type === "text_delta") {
-            this.triageTextBuffer += update.delta;
-            return;
-          }
-
-          if (update.type === "text_ended") {
-            const raw = update.text || this.triageTextBuffer;
-            this.inTriageTurn = false;
-            this.triageTextBuffer = "";
-            const triage = parseTriageResponse(raw);
-            this.deps.window.sendSessionUpdate({
-              type: "triage_result",
-              triage,
-            });
-            return;
-          }
-
-          if (
-            update.type === "activity" &&
-            (update.activity.phase === "idle" ||
-              update.activity.phase === "error")
-          ) {
-            const raw = this.triageTextBuffer;
-            this.inTriageTurn = false;
-            this.triageTextBuffer = "";
-            if (raw.trim().length > 0) {
-              const triage = parseTriageResponse(raw);
-              this.deps.window.sendSessionUpdate({
-                type: "triage_result",
-                triage,
-              });
-            }
-          }
-        }
-
-        this.deps.window.sendSessionUpdate(update);
+        this.handleSessionEvent(sessionId, gen, update);
       },
     );
   }
@@ -256,31 +283,50 @@ export class OverlayController {
       return;
     }
 
+    this.stopSessionSubscription();
     this.inTriageTurn = true;
+    this.triageUnlockPending = true;
     this.triageTextBuffer = "";
     this.deps.window.sendSessionUpdate({
       type: "activity",
       activity: { phase: "connecting" },
     });
 
+    let activeSubscribedSessionId: string | null = null;
+
     try {
-      const { sessionId } = await this.deps.bridge.startTriageSession({
-        pngBase64,
-        config,
-      });
+      const { sessionId, unsubscribe } =
+        await this.deps.bridge.startTriageSession({
+          pngBase64,
+          config,
+          onUpdate: (update) => {
+            this.handleSessionEvent(activeSubscribedSessionId, gen, update);
+          },
+        });
+      activeSubscribedSessionId = sessionId;
       if (gen !== this.operationGeneration) {
+        unsubscribe?.();
         void this.deps.bridge.interrupt(sessionId).catch(() => {});
         return;
       }
       this.activeSessionId = sessionId;
       this.lastSessionId = sessionId;
       this.deps.onStateChange?.({ lastSessionId: this.lastSessionId });
-      this.subscribeToSession(sessionId);
+      if (unsubscribe) {
+        this.unsubscribeSession = unsubscribe;
+      } else {
+        this.subscribeToSession(sessionId, gen);
+      }
+      if (!this.inTriageTurn && this.triageUnlockPending) {
+        this.triageUnlockPending = false;
+        void this.deps.bridge.unlockTriageSession(sessionId).catch(() => {});
+      }
     } catch (error) {
       if (gen !== this.operationGeneration) {
         return;
       }
       this.inTriageTurn = false;
+      this.triageUnlockPending = false;
       const message = getErrorMessage(error);
       this.deps.window.sendSessionUpdate({ type: "error", message });
       this.deps.window.sendSessionUpdate({
@@ -359,7 +405,13 @@ export class OverlayController {
         if (gen !== this.operationGeneration) {
           return;
         }
-        frame = await this.captureScreen(config);
+        try {
+          frame = await this.captureScreen(config);
+        } finally {
+          if (gen === this.operationGeneration) {
+            await this.deps.window.showAfterCapture?.();
+          }
+        }
         if (gen !== this.operationGeneration) {
           return;
         }
@@ -418,6 +470,7 @@ export class OverlayController {
     this.pendingPngBase64 = null;
     this.autoListenPending = false;
     this.inTriageTurn = false;
+    this.triageUnlockPending = false;
     this.triageTextBuffer = "";
 
     if (this.latestInitPayload) {
@@ -453,27 +506,41 @@ export class OverlayController {
         if (gen !== this.operationGeneration) {
           return;
         }
-        const { sessionId } = await this.deps.bridge.startDirectSession({
-          text: trimmed,
-          ...(this.pendingPngBase64
-            ? { pngBase64: this.pendingPngBase64 }
-            : {}),
-          config,
-        });
+        this.stopSessionSubscription();
+        this.inTriageTurn = false;
+        this.triageUnlockPending = false;
+        let activeSubscribedSessionId: string | null = null;
+        const { sessionId, unsubscribe } =
+          await this.deps.bridge.startDirectSession({
+            text: trimmed,
+            ...(this.pendingPngBase64
+              ? { pngBase64: this.pendingPngBase64 }
+              : {}),
+            config,
+            onUpdate: (update) => {
+              this.handleSessionEvent(activeSubscribedSessionId, gen, update);
+            },
+          });
+        activeSubscribedSessionId = sessionId;
         if (gen !== this.operationGeneration) {
+          unsubscribe?.();
           void this.deps.bridge.interrupt(sessionId).catch(() => {});
           return;
         }
         this.pendingPngBase64 = null;
         this.activeSessionId = sessionId;
         this.lastSessionId = sessionId;
-        this.inTriageTurn = false;
         this.deps.onStateChange?.({ lastSessionId: this.lastSessionId });
-        this.subscribeToSession(sessionId);
+        if (unsubscribe) {
+          this.unsubscribeSession = unsubscribe;
+        } else {
+          this.subscribeToSession(sessionId, gen);
+        }
         return;
       }
 
       this.inTriageTurn = false;
+      this.triageUnlockPending = false;
       await this.deps.bridge.sendFollowUp(this.activeSessionId, trimmed);
     } catch (error) {
       if (gen !== this.operationGeneration) {
@@ -584,6 +651,11 @@ export class OverlayController {
         terminalOverride: config.opencode.terminalCommand,
         detected,
       });
+      await this.deps.bridge.unlockTriageSession(sessionId);
+      if (gen !== this.operationGeneration) {
+        return;
+      }
+      this.triageUnlockPending = false;
       this.deps.handoff.launch(plan);
       this.resetTransientSessionState({
         interruptActive: false,
@@ -637,7 +709,7 @@ export class OverlayController {
     };
 
     this.latestInitPayload = payload;
-    this.subscribeToSession(targetSessionId);
+    this.subscribeToSession(targetSessionId, gen);
     await this.deps.window.open(payload);
     if (gen !== this.operationGeneration && this.deps.window.isOpen()) {
       this.deps.window.close();
@@ -660,6 +732,7 @@ export class OverlayController {
       terminalOverride: config.opencode.terminalCommand,
       detected,
     });
+    await this.deps.bridge.unlockTriageSession(targetSessionId);
     this.deps.handoff.launch(plan);
   }
 

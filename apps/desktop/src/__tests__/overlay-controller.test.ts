@@ -52,6 +52,7 @@ interface Harness {
   bridge: {
     startTriageSession: ReturnType<typeof vi.fn>;
     startDirectSession: ReturnType<typeof vi.fn>;
+    unlockTriageSession: ReturnType<typeof vi.fn>;
     sendFollowUp: ReturnType<typeof vi.fn>;
     interrupt: ReturnType<typeof vi.fn>;
     replyPermission: ReturnType<typeof vi.fn>;
@@ -83,9 +84,42 @@ function createHarness(configOverrides: Partial<AppConfig> = {}): Harness {
   let subscriber: ((update: MappedSessionUpdate) => void) | null = null;
   let unsubscribeCount = 0;
 
+  const attachSubscriber = (
+    onUpdate: (update: MappedSessionUpdate) => void,
+  ): (() => void) => {
+    subscriber = onUpdate;
+    return () => {
+      unsubscribeCount += 1;
+      if (subscriber === onUpdate) {
+        subscriber = null;
+      }
+    };
+  };
+
   const bridge = {
-    startTriageSession: vi.fn(async () => ({ sessionId: "sess-triage-1" })),
-    startDirectSession: vi.fn(async () => ({ sessionId: "sess-direct-1" })),
+    startTriageSession: vi.fn(
+      async (input?: { onUpdate?: (update: MappedSessionUpdate) => void }) => {
+        const unsubscribe = input?.onUpdate
+          ? attachSubscriber(input.onUpdate)
+          : undefined;
+        return {
+          sessionId: "sess-triage-1",
+          ...(unsubscribe ? { unsubscribe } : {}),
+        };
+      },
+    ),
+    startDirectSession: vi.fn(
+      async (input?: { onUpdate?: (update: MappedSessionUpdate) => void }) => {
+        const unsubscribe = input?.onUpdate
+          ? attachSubscriber(input.onUpdate)
+          : undefined;
+        return {
+          sessionId: "sess-direct-1",
+          ...(unsubscribe ? { unsubscribe } : {}),
+        };
+      },
+    ),
+    unlockTriageSession: vi.fn(async () => {}),
     sendFollowUp: vi.fn(async () => {}),
     interrupt: vi.fn(async () => {}),
     replyPermission: vi.fn(async () => {}),
@@ -96,15 +130,8 @@ function createHarness(configOverrides: Partial<AppConfig> = {}): Harness {
       ],
     ),
     subscribeSession: vi.fn(
-      (_sessionId: string, onUpdate: (update: MappedSessionUpdate) => void) => {
-        subscriber = onUpdate;
-        return () => {
-          unsubscribeCount += 1;
-          if (subscriber === onUpdate) {
-            subscriber = null;
-          }
-        };
-      },
+      (_sessionId: string, onUpdate: (update: MappedSessionUpdate) => void) =>
+        attachSubscriber(onUpdate),
     ),
   };
 
@@ -157,6 +184,7 @@ function createHarness(configOverrides: Partial<AppConfig> = {}): Harness {
     getScaleFactor: () => 1,
     getResolvedTheme: (mode) => (mode === "light" ? "light" : "dark"),
     hideForCapture: vi.fn(),
+    showAfterCapture: vi.fn(),
   };
 
   const deps: OverlayControllerDeps = {
@@ -454,12 +482,13 @@ describe("OverlayController", () => {
     }
   });
 
-  it("interrupts late-resolving startTriageSession and skips subscribe when dismissed mid-flight", async () => {
+  it("interrupts late-resolving startTriageSession and unsubscribes when dismissed mid-flight", async () => {
     const h = createHarness();
-    let resolveTriage!: (val: { sessionId: string }) => void;
+    let resolveTriage!: (val: { sessionId: string; unsubscribe?: () => void }) => void;
+    const lateUnsubscribe = vi.fn();
     h.bridge.startTriageSession.mockImplementationOnce(
       () =>
-        new Promise<{ sessionId: string }>((resolve) => {
+        new Promise<{ sessionId: string; unsubscribe?: () => void }>((resolve) => {
           resolveTriage = resolve;
         }),
     );
@@ -478,9 +507,10 @@ describe("OverlayController", () => {
     });
 
     h.controller.dismiss();
-    resolveTriage({ sessionId: "sess-late-triage" });
+    resolveTriage({ sessionId: "sess-late-triage", unsubscribe: lateUnsubscribe });
     await regionPromise;
 
+    expect(lateUnsubscribe).toHaveBeenCalledTimes(1);
     expect(h.bridge.interrupt).toHaveBeenCalledWith("sess-late-triage");
     expect(h.bridge.subscribeSession).not.toHaveBeenCalled();
     expect(h.controller.getActiveSessionId()).toBeNull();
@@ -561,5 +591,105 @@ describe("OverlayController", () => {
       messageId: "m-next",
       ordinal: 0,
     });
+  });
+
+  it("pairs hideForCapture with showAfterCapture when freezeOnTrigger is false (success, failure, and dismissed mid-capture)", async () => {
+    // 1. Capture success
+    const hSuccess = createHarness({ capture: { freezeOnTrigger: false } });
+    await hSuccess.controller.trigger();
+    expect(hSuccess.captureProvider.captureActiveMonitor).not.toHaveBeenCalled();
+
+    await hSuccess.controller.regionSelected({ x: 10, y: 20, width: 200, height: 150 });
+    expect(hSuccess.windowAdapter.hideForCapture).toHaveBeenCalledTimes(1);
+    expect(hSuccess.windowAdapter.showAfterCapture).toHaveBeenCalledTimes(1);
+
+    // 2. Capture failure still restores window
+    const hFailure = createHarness({ capture: { freezeOnTrigger: false } });
+    hFailure.captureProvider.captureActiveMonitor.mockRejectedValueOnce(
+      new Error("Portal denied"),
+    );
+    await hFailure.controller.trigger();
+    await hFailure.controller.regionSelected({ x: 10, y: 20, width: 200, height: 150 });
+    expect(hFailure.windowAdapter.hideForCapture).toHaveBeenCalledTimes(1);
+    expect(hFailure.windowAdapter.showAfterCapture).toHaveBeenCalledTimes(1);
+    expect(hFailure.sentUpdates).toContainEqual({
+      type: "error",
+      message: "Portal denied",
+    });
+
+    // 3. Dismissed mid-capture does NOT call showAfterCapture
+    const hDismissed = createHarness({ capture: { freezeOnTrigger: false } });
+    let resolveCapture!: (frame: CaptureFrame) => void;
+    hDismissed.captureProvider.captureActiveMonitor.mockImplementationOnce(
+      () =>
+        new Promise<CaptureFrame>((resolve) => {
+          resolveCapture = resolve;
+        }),
+    );
+    await hDismissed.controller.trigger();
+    const regionPromise = hDismissed.controller.regionSelected({
+      x: 10,
+      y: 20,
+      width: 200,
+      height: 150,
+    });
+    await vi.waitFor(() => {
+      expect(hDismissed.captureProvider.captureActiveMonitor).toHaveBeenCalledTimes(1);
+    });
+    hDismissed.controller.dismiss();
+    resolveCapture(createFakeFrame());
+    await regionPromise;
+    expect(hDismissed.windowAdapter.hideForCapture).toHaveBeenCalledTimes(1);
+    expect(hDismissed.windowAdapter.showAfterCapture).not.toHaveBeenCalled();
+  });
+
+  it("receives early events via pre-prompt hook before startTriageSession resolves", async () => {
+    const h = createHarness();
+    h.bridge.startTriageSession.mockImplementationOnce(
+      async (input: { onUpdate?: (u: MappedSessionUpdate) => void }) => {
+        input.onUpdate?.({
+          type: "activity",
+          activity: { phase: "error", detail: "Immediate failure" },
+        });
+        return { sessionId: "sess-early-fail", unsubscribe: vi.fn() };
+      },
+    );
+
+    await h.controller.trigger();
+    await h.controller.regionSelected({ x: 10, y: 20, width: 200, height: 150 });
+
+    expect(h.sentUpdates).toContainEqual({
+      type: "activity",
+      activity: { phase: "error", detail: "Immediate failure" },
+    });
+    expect(h.bridge.unlockTriageSession).toHaveBeenCalledWith("sess-early-fail");
+  });
+
+  it("unlocks triage permissions on idle and before handoffToOpenCode and openLastInOpenCode even without follow-up", async () => {
+    const h = createHarness();
+    const order: string[] = [];
+    h.bridge.unlockTriageSession.mockImplementation(async (id: string) => {
+      order.push(`unlock:${id}`);
+    });
+    h.handoff.launch.mockImplementation(() => {
+      order.push("launch");
+    });
+
+    await h.controller.trigger();
+    await h.controller.regionSelected({ x: 10, y: 20, width: 200, height: 150 });
+
+    // Triage idle unlocks permissions automatically
+    h.emitSessionEvent({ type: "activity", activity: { phase: "idle" } });
+    expect(h.bridge.unlockTriageSession).toHaveBeenCalledWith("sess-triage-1");
+
+    // Handoff without any follow-up still calls unlockTriageSession right before launch
+    order.length = 0;
+    await h.controller.handoffToOpenCode();
+    expect(order).toEqual(["unlock:sess-triage-1", "launch"]);
+
+    // openLastInOpenCode from tray also unlocks before launch
+    order.length = 0;
+    await h.controller.openLastInOpenCode();
+    expect(order).toEqual(["unlock:sess-triage-1", "launch"]);
   });
 });

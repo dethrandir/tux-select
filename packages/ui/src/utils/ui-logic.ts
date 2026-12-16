@@ -1,5 +1,44 @@
 import DOMPurify from "dompurify";
 import { Marked, type Tokens } from "marked";
+import type { WidgetMessage } from "@tux-select/core";
+
+export type StreamingTextUpdate =
+  | { type: "text_delta"; delta: string; messageId: string; ordinal: number }
+  | { type: "text_ended"; text: string; messageId: string; ordinal: number };
+
+/**
+ * Applies a streaming assistant text update keyed by `${messageId}:${ordinal}`
+ * so multi-part assistant responses (before/after tool calls) do not overwrite earlier parts.
+ */
+export function applyStreamingMessageUpdate(
+  prev: readonly WidgetMessage[],
+  update: StreamingTextUpdate,
+): WidgetMessage[] {
+  const entryId = `${update.messageId}:${update.ordinal}`;
+  const idx = prev.findIndex((m) => m.id === entryId);
+  if (idx === -1) {
+    return [
+      ...prev,
+      {
+        id: entryId,
+        role: "assistant",
+        text: update.type === "text_delta" ? update.delta : update.text,
+        createdAt: Date.now(),
+      },
+    ];
+  }
+  return prev.map((msg, i) =>
+    i === idx
+      ? {
+          ...msg,
+          text:
+            update.type === "text_delta"
+              ? msg.text + update.delta
+              : update.text,
+        }
+      : msg,
+  );
+}
 
 export interface KeyFilterInput {
   key: string;

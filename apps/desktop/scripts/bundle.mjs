@@ -1,4 +1,4 @@
-import { rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -32,6 +32,9 @@ const sharedExternals = [
   "zod",
   "node:*",
 ];
+
+await rm(DIST_DIR, { recursive: true, force: true });
+await mkdir(DIST_DIR, { recursive: true });
 
 await Promise.all([
   build({

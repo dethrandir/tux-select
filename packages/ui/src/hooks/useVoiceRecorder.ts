@@ -12,6 +12,7 @@ export interface UseVoiceRecorderOptions {
   onCancel?: () => void;
   onError?: (message: string) => void;
   silenceTimeoutMs?: number;
+  noSpeechTimeoutMs?: number;
   speechThreshold?: number;
   silenceThreshold?: number;
 }
@@ -59,6 +60,7 @@ export function useVoiceRecorder(
     onCancel,
     onError,
     silenceTimeoutMs = 1500,
+    noSpeechTimeoutMs = 4500,
     speechThreshold = 0.018,
     silenceThreshold = 0.012,
   } = options;
@@ -72,6 +74,8 @@ export function useVoiceRecorder(
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const rafRef = useRef<number | null>(null);
+  const noSpeechTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const noSpeechTimedOutRef = useRef(false);
   const chunksRef = useRef<Blob[]>([]);
   const cancelledRef = useRef(false);
 
@@ -99,6 +103,11 @@ export function useVoiceRecorder(
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
+    }
+
+    if (noSpeechTimerRef.current !== null) {
+      clearTimeout(noSpeechTimerRef.current);
+      noSpeechTimerRef.current = null;
     }
 
     if (streamRef.current) {
@@ -134,6 +143,7 @@ export function useVoiceRecorder(
       return;
     }
     cancelledRef.current = true;
+    noSpeechTimedOutRef.current = false;
     const recorder = recorderRef.current;
     cleanupMedia();
     if (recorder && recorder.state !== "inactive") {
@@ -160,6 +170,7 @@ export function useVoiceRecorder(
 
     startingRef.current = true;
     cancelledRef.current = false;
+    noSpeechTimedOutRef.current = false;
     chunksRef.current = [];
 
     try {
@@ -184,6 +195,8 @@ export function useVoiceRecorder(
 
       recorder.onstop = () => {
         const wasCancelled = cancelledRef.current;
+        const wasNoSpeechTimeout = noSpeechTimedOutRef.current;
+        noSpeechTimedOutRef.current = false;
         const recordedChunks = chunksRef.current;
         chunksRef.current = [];
         recorderRef.current = null;
@@ -193,7 +206,7 @@ export function useVoiceRecorder(
           return;
         }
 
-        if (recordedChunks.length === 0) {
+        if (wasNoSpeechTimeout || recordedChunks.length === 0) {
           setStatusSynced("idle");
           callbacksRef.current.onEmptyTranscript?.();
           return;
@@ -230,6 +243,24 @@ export function useVoiceRecorder(
           });
       };
 
+      const triggerNoSpeechTimeout = () => {
+        if (statusRef.current !== "listening") {
+          return;
+        }
+        noSpeechTimedOutRef.current = true;
+        stop();
+      };
+
+      setStatusSynced("listening");
+      recorder.start(100);
+
+      if (noSpeechTimeoutMs > 0) {
+        noSpeechTimerRef.current = setTimeout(
+          triggerNoSpeechTimeout,
+          noSpeechTimeoutMs,
+        );
+      }
+
       // Set up Web Audio AnalyserNode for RMS silence VAD.
       if (typeof AudioContext !== "undefined") {
         const audioCtx = new AudioContext();
@@ -240,6 +271,7 @@ export function useVoiceRecorder(
         source.connect(analyser);
 
         const samples = new Float32Array(analyser.fftSize);
+        const startedAt = performance.now();
         let hasSpoken = false;
         let silenceStartedAt: number | null = null;
 
@@ -259,7 +291,13 @@ export function useVoiceRecorder(
 
           const now = performance.now();
           if (rms >= speechThreshold) {
-            hasSpoken = true;
+            if (!hasSpoken) {
+              hasSpoken = true;
+              if (noSpeechTimerRef.current !== null) {
+                clearTimeout(noSpeechTimerRef.current);
+                noSpeechTimerRef.current = null;
+              }
+            }
             silenceStartedAt = null;
           } else if (hasSpoken && rms < silenceThreshold) {
             if (silenceStartedAt === null) {
@@ -268,6 +306,13 @@ export function useVoiceRecorder(
               stop();
               return;
             }
+          } else if (
+            !hasSpoken &&
+            noSpeechTimeoutMs > 0 &&
+            now - startedAt >= noSpeechTimeoutMs
+          ) {
+            triggerNoSpeechTimeout();
+            return;
           }
 
           rafRef.current = requestAnimationFrame(sampleLoop);
@@ -275,9 +320,6 @@ export function useVoiceRecorder(
 
         rafRef.current = requestAnimationFrame(sampleLoop);
       }
-
-      setStatusSynced("listening");
-      recorder.start(100);
     } catch (error: unknown) {
       cleanupMedia();
       setStatusSynced("idle");
@@ -288,6 +330,7 @@ export function useVoiceRecorder(
     }
   }, [
     cleanupMedia,
+    noSpeechTimeoutMs,
     setStatusSynced,
     silenceThreshold,
     silenceTimeoutMs,

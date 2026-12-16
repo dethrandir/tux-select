@@ -324,6 +324,183 @@ describe("OpenCodeBridge", () => {
     });
     const noAuthState = await noAuthBridge.ensureConnected();
     expect(noAuthState.status).toBe("no_auth");
+
+    // Cloud providers with activation "auto" + empty credentials must also return no_auth
+    const { client: autoOnlyClient } = createMockClient({
+      providers: [{ id: "openai", name: "OpenAI", activation: "auto" }],
+      credentials: [],
+    });
+    const autoOnlyBridge = new OpenCodeBridge({
+      service: createMockService(),
+      makeClient: () => autoOnlyClient,
+    });
+    expect((await autoOnlyBridge.ensureConnected()).status).toBe("no_auth");
+
+    // Explicitly enabled local providers without credentials should still connect
+    const { client: localEnabledClient } = createMockClient({
+      providers: [{ id: "ollama", name: "Ollama", activation: "enabled" }],
+      credentials: [],
+    });
+    const localEnabledBridge = new OpenCodeBridge({
+      service: createMockService(),
+      makeClient: () => localEnabledClient,
+    });
+    expect((await localEnabledBridge.ensureConnected()).status).toBe("connected");
+  });
+
+  it("subscribes to SSE before calling session.prompt on startTriageSession and startDirectSession", async () => {
+    const controller = createEventStreamController();
+    const service = createMockService();
+    const { client, spies } = createMockClient({ events: controller.stream });
+    const callOrder: string[] = [];
+
+    spies.subscribe.mockImplementation(async function* () {
+      callOrder.push("event.subscribe");
+      for await (const event of controller.stream) {
+        yield event;
+      }
+    });
+
+    spies.promptSession.mockImplementationOnce(async () => {
+      callOrder.push("session.prompt:triage");
+      controller.push({
+        id: "e_early",
+        created: 1,
+        type: "session.execution.failed",
+        data: {
+          sessionID: "ses_123",
+          error: { message: "Fast failure" },
+        },
+      } as OpenCodeEvent);
+      return { id: "inbox_1" };
+    });
+
+    const bridge = new OpenCodeBridge({ service, makeClient: () => client });
+    const triageUpdates: MappedSessionUpdate[] = [];
+    const triageRes = await bridge.startTriageSession({
+      pngBase64: "iVBORw0KGgo=",
+      config: createDefaultConfig("/home/tester"),
+      onUpdate: (u) => triageUpdates.push(u),
+    });
+
+    expect(callOrder).toEqual(["event.subscribe", "session.prompt:triage"]);
+    await vi.waitFor(() => {
+      expect(triageUpdates).toContainEqual({
+        type: "activity",
+        activity: { phase: "error", detail: "Fast failure" },
+      });
+    });
+    triageRes.unsubscribe?.();
+
+    const directController = createEventStreamController();
+    callOrder.length = 0;
+    spies.subscribe.mockImplementation(async function* () {
+      callOrder.push("event.subscribe");
+      for await (const event of directController.stream) {
+        yield event;
+      }
+    });
+    spies.promptSession.mockImplementationOnce(async () => {
+      callOrder.push("session.prompt:direct");
+      return { id: "inbox_2" };
+    });
+
+    const directRes = await bridge.startDirectSession({
+      text: "Hello",
+      config: createDefaultConfig("/home/tester"),
+      onUpdate: () => {},
+    });
+    expect(callOrder).toEqual(["event.subscribe", "session.prompt:direct"]);
+    directRes.unsubscribe?.();
+    controller.finish();
+    directController.finish();
+  });
+
+  it("unlocks triage permissions via unlockTriageSession even without sendFollowUp", async () => {
+    const service = createMockService();
+    const { client, spies } = createMockClient();
+    const bridge = new OpenCodeBridge({ service, makeClient: () => client });
+
+    const { sessionId } = await bridge.startTriageSession({
+      pngBase64: "iVBORw0KGgo=",
+      config: createDefaultConfig("/home/tester"),
+    });
+
+    await bridge.unlockTriageSession(sessionId);
+    expect(spies.updateSession).toHaveBeenCalledTimes(1);
+    expect(spies.updateSession).toHaveBeenCalledWith({
+      sessionID: sessionId,
+      permissions: [],
+    });
+
+    // Idempotent once unlocked
+    await bridge.unlockTriageSession(sessionId);
+    expect(spies.updateSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("extracts clean triage summary instead of raw JSON when reopening a triage session", async () => {
+    const service = createMockService();
+    const { client, spies } = createMockClient();
+    spies.contextSession.mockResolvedValueOnce([
+      {
+        id: "msg_triage_u",
+        type: "user",
+        text: "Internal triage prompt...",
+        metadata: { tuxSelectInternal: true, tuxSelectKind: "triage" },
+        time: { created: 100 },
+      },
+      {
+        id: "msg_triage_a",
+        type: "assistant",
+        agent: "build",
+        model: { providerID: "anthropic", id: "claude-sonnet-4" },
+        content: [
+          {
+            type: "text",
+            text: '{"summary":"TypeScript mismatch on line 42.","suggestion":"Fix the return type"}',
+          },
+        ],
+        time: { created: 200 },
+      },
+      {
+        id: "msg_follow_u",
+        type: "user",
+        text: "Show the fix",
+        time: { created: 300 },
+      },
+      {
+        id: "msg_follow_a",
+        type: "assistant",
+        agent: "build",
+        model: { providerID: "anthropic", id: "claude-sonnet-4" },
+        content: [{ type: "text", text: "Update the signature to `Promise<void>`." }],
+        time: { created: 400 },
+      },
+    ] as never);
+
+    const bridge = new OpenCodeBridge({ service, makeClient: () => client });
+    const messages = await bridge.getSessionMessages("ses_triage");
+
+    expect(messages).toEqual([
+      {
+        id: "msg_triage_a",
+        role: "assistant",
+        text: "TypeScript mismatch on line 42.",
+        createdAt: 200,
+      },
+      {
+        id: "msg_follow_u",
+        role: "user",
+        text: "Show the fix",
+        createdAt: 300,
+      },
+      {
+        id: "msg_follow_a",
+        role: "assistant",
+        text: "Update the signature to `Promise<void>`.",
+        createdAt: 400,
+      },
+    ]);
   });
 
   it("interrupts active session and stops forwarding late SSE deltas after unsubscribe", async () => {

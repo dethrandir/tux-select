@@ -506,6 +506,13 @@ async function startDaemon(): Promise<void> {
         await new Promise((resolve) => setTimeout(resolve, 60));
       }
     },
+
+    showAfterCapture(): void {
+      if (overlayWin && !overlayWin.isDestroyed()) {
+        overlayWin.show();
+        overlayWin.focus();
+      }
+    },
   };
 
   const overlayController = new OverlayController({
@@ -711,6 +718,12 @@ async function startDaemon(): Promise<void> {
     }
   });
 
+  const safeTrigger = () => {
+    void overlayController.trigger().catch((err) => {
+      console.error("[tux-select] trigger failed:", err);
+    });
+  };
+
   // Tray & Shortcuts & IPC Socket
   trayController = createTrayController({
     iconPath: TRAY_ICON_PATH,
@@ -718,11 +731,7 @@ async function startDaemon(): Promise<void> {
       language: initialConfig.language,
       lastSessionId: overlayController.getLastSessionId(),
     },
-    onSelectAsk: () => {
-      void overlayController.trigger().catch((err) => {
-        console.error("[tux-select] trigger failed:", err);
-      });
-    },
+    onSelectAsk: safeTrigger,
     onReopenLast: () => {
       void overlayController.reopenLastSession().catch((err) => {
         console.error("[tux-select] reopenLastSession failed:", err);
@@ -744,15 +753,13 @@ async function startDaemon(): Promise<void> {
   shortcutManager = createShortcutManager({
     globalShortcut,
     environment,
-    onTrigger: () => {
-      void overlayController.trigger();
-    },
+    onTrigger: safeTrigger,
   });
   shortcutManager.register(initialConfig.shortcut);
 
   ipcServer = await createIpcSocketServer(getSocketPath(), (cmd) => {
     if (cmd === "trigger") {
-      void overlayController.trigger();
+      safeTrigger();
     } else if (cmd === "settings") {
       openSettingsWindow();
     }
@@ -760,7 +767,7 @@ async function startDaemon(): Promise<void> {
 
   app.on("second-instance", (_event, secondArgv) => {
     if (secondArgv.includes("--trigger-on-ready")) {
-      void overlayController.trigger();
+      safeTrigger();
     } else if (secondArgv.includes("--open-settings")) {
       openSettingsWindow();
     }
@@ -777,13 +784,16 @@ async function startDaemon(): Promise<void> {
   });
 
   if (triggerOnReady) {
-    void overlayController.trigger();
+    safeTrigger();
   } else if (openSettingsOnReady) {
     openSettingsWindow();
   } else if (!initialConfig.onboardingCompleted) {
     openOnboardingWindow();
   }
 }
+
+app.setName("tux-select");
+app.setPath("userData", path.join(app.getPath("appData"), "tux-select", "electron"));
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {

@@ -856,6 +856,13 @@ body,
   gap: 10px;
   padding: 12px 14px 10px;
   border-bottom: 1px solid var(--glass-border);
+  -webkit-app-region: drag;
+}
+
+.ts-card-header button,
+.ts-card-header input,
+.ts-card-header select {
+  -webkit-app-region: no-drag;
 }
 
 .ts-card-title-row {

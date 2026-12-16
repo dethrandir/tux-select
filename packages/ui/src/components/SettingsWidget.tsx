@@ -132,11 +132,18 @@ export function SettingsWidget() {
   }, []);
 
   const persistForm = useCallback(
-    async (targetForm: SettingsFormState) => {
+    async (
+      targetForm: SettingsFormState,
+      options?: { commitShortcut?: boolean },
+    ) => {
       if (!bridge) {
         return;
       }
-      const patch = buildSettingsConfigPatch(targetForm, baselineRef.current);
+      const effectiveForm =
+        options?.commitShortcut || !baselineRef.current
+          ? targetForm
+          : { ...targetForm, shortcut: baselineRef.current.shortcut };
+      const patch = buildSettingsConfigPatch(effectiveForm, baselineRef.current);
       if (Object.keys(patch).length === 0) {
         return;
       }
@@ -156,7 +163,7 @@ export function SettingsWidget() {
       window.clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
     }
-    await persistForm(formRef.current);
+    await persistForm(formRef.current, { commitShortcut: true });
   }, [persistForm]);
 
   const updateForm = useCallback(
@@ -609,7 +616,17 @@ export function SettingsWidget() {
                   value={form.shortcut}
                   onChange={(event) => {
                     const value = event.target.value;
-                    updateForm((prev) => ({ ...prev, shortcut: value }), false);
+                    setForm((prev) => {
+                      const next = { ...prev, shortcut: value };
+                      formRef.current = next;
+                      return next;
+                    });
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      void flushPendingSave();
+                    }
                   }}
                   onBlur={() => void flushPendingSave()}
                 />

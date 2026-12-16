@@ -42,17 +42,37 @@ export function createShortcutManager(options: {
   log?: (message: string) => void;
 }): ShortcutManager {
   const log = options.log ?? ((msg: string) => console.info(msg));
+  let activeAccelerator: string | null = null;
+
+  const restorePrevious = (previous: string | null) => {
+    if (!previous) {
+      activeAccelerator = null;
+      return;
+    }
+    try {
+      const restored = options.globalShortcut.register(previous, options.onTrigger);
+      activeAccelerator = restored ? previous : null;
+    } catch {
+      activeAccelerator = null;
+    }
+  };
 
   return {
     register(accelerator: string): ShortcutRegistrationResult {
       const normalized = accelerator.trim();
-      options.globalShortcut.unregisterAll();
 
       if (!normalized) {
         return {
           registered: false,
           accelerator,
           fallbackHint: "Shortcut accelerator is empty.",
+        };
+      }
+
+      if (normalized === activeAccelerator) {
+        return {
+          registered: true,
+          accelerator: normalized,
         };
       }
 
@@ -72,9 +92,13 @@ export function createShortcutManager(options: {
         };
       }
 
+      const previous = activeAccelerator;
+      options.globalShortcut.unregisterAll();
+
       try {
         const ok = options.globalShortcut.register(normalized, options.onTrigger);
         if (!ok) {
+          restorePrevious(previous);
           const fallbackHint = buildCompositorFallbackHint(
             normalized,
             options.environment,
@@ -86,11 +110,13 @@ export function createShortcutManager(options: {
             fallbackHint,
           };
         }
+        activeAccelerator = normalized;
         return {
           registered: true,
           accelerator: normalized,
         };
       } catch (error) {
+        restorePrevious(previous);
         const detail = error instanceof Error ? error.message : String(error);
         const fallbackHint = `${buildCompositorFallbackHint(normalized, options.environment)} (${detail})`;
         log(`[tux-select] ${fallbackHint}`);
@@ -103,6 +129,7 @@ export function createShortcutManager(options: {
     },
 
     unregisterAll(): void {
+      activeAccelerator = null;
       options.globalShortcut.unregisterAll();
     },
   };

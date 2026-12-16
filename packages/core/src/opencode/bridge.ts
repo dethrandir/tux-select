@@ -3,6 +3,7 @@ import {
   type AgentInfo,
   type ModelInfo,
   type OpenCodeClient,
+  type OpenCodeEvent,
   type PermissionReplyInput,
   type ProviderInfo,
   type SessionCreateInput,
@@ -13,6 +14,7 @@ import type { AppConfig } from "../config/schema.js";
 import { resolveAppLanguage } from "../i18n/index.js";
 import { mapOpenCodeEvent } from "./event-mapper.js";
 import { buildDirectPromptInstruction, buildTriagePrompt } from "./prompts.js";
+import { parseTriageResponse } from "./triage-parser.js";
 import type { ConnectionState, MappedSessionUpdate, WidgetMessage, WidgetMessageTool } from "./types.js";
 
 export type OpenCodeClientOptions = Parameters<typeof OpenCode.make>[0];
@@ -78,7 +80,10 @@ function isNotInstalledError(error: unknown): boolean {
   return false;
 }
 
-function mapMessageToWidget(message: SessionMessageInfo): WidgetMessage | null {
+function mapMessageToWidget(
+  message: SessionMessageInfo,
+  options?: { parseTriageSummary?: boolean },
+): WidgetMessage | null {
   if (message.type === "user") {
     const metadata = message.metadata as Record<string, unknown> | undefined;
     if (metadata?.tuxSelectInternal === true) {
@@ -114,10 +119,15 @@ function mapMessageToWidget(message: SessionMessageInfo): WidgetMessage | null {
       }
     }
 
+    const joinedText = textParts.join("\n");
+    const displayText = options?.parseTriageSummary
+      ? parseTriageResponse(joinedText).summary
+      : joinedText;
+
     return {
       id: message.id,
       role: "assistant",
-      text: textParts.join("\n"),
+      text: displayText,
       createdAt: message.time.created,
       ...(tools.length > 0 ? { tools } : {}),
       ...(message.error ? { error: message.error.message } : {}),
@@ -174,7 +184,7 @@ export class OpenCodeBridge {
         client.credential.list(),
       ]);
 
-      const hasUsableProvider = providersResult.data.some((p) => p.activation !== "disabled");
+      const hasUsableProvider = providersResult.data.some((p) => p.activation === "enabled");
       const hasActiveCredential = credentialsResult.some((c) => c.active);
 
       if (!hasUsableProvider && !hasActiveCredential) {
@@ -238,7 +248,8 @@ export class OpenCodeBridge {
   async startTriageSession(input: {
     pngBase64: string;
     config: AppConfig;
-  }): Promise<{ sessionId: string }> {
+    onUpdate?: (update: MappedSessionUpdate) => void;
+  }): Promise<{ sessionId: string; unsubscribe?: () => void }> {
     const client = await this.requireClient();
     const lang = resolveAppLanguage(input.config.language);
 
@@ -252,30 +263,46 @@ export class OpenCodeBridge {
 
     this.triageLockedSessions.add(session.id);
 
-    await client.session.prompt({
-      sessionID: session.id,
-      text: buildTriagePrompt(lang),
-      files: [
-        {
-          uri: toPngDataUri(input.pngBase64),
-          source: { type: "inline" },
-          name: "selection.png",
-        },
-      ],
-      metadata: {
-        tuxSelectInternal: true,
-        tuxSelectKind: "triage",
-      },
-    });
+    let unsubscribe: (() => void) | undefined;
+    if (input.onUpdate) {
+      const sub = this.subscribeSessionInternal(session.id, input.onUpdate);
+      unsubscribe = sub.unsubscribe;
+      await sub.ready;
+    }
 
-    return { sessionId: session.id };
+    try {
+      await client.session.prompt({
+        sessionID: session.id,
+        text: buildTriagePrompt(lang),
+        files: [
+          {
+            uri: toPngDataUri(input.pngBase64),
+            source: { type: "inline" },
+            name: "selection.png",
+          },
+        ],
+        metadata: {
+          tuxSelectInternal: true,
+          tuxSelectKind: "triage",
+        },
+      });
+    } catch (error) {
+      unsubscribe?.();
+      throw error;
+    }
+
+    return {
+      sessionId: session.id,
+      ...(unsubscribe ? { unsubscribe } : {}),
+    };
   }
 
   async startDirectSession(input: {
     text: string;
     pngBase64?: string;
     config: AppConfig;
-  }): Promise<{ sessionId: string }> {
+    onUpdate?: (update: MappedSessionUpdate) => void;
+  }): Promise<{ sessionId: string; unsubscribe?: () => void }> {
     const client = await this.requireClient();
     const lang = resolveAppLanguage(input.config.language);
     const trimmedTitle = input.text.trim().slice(0, 60);
@@ -287,41 +314,65 @@ export class OpenCodeBridge {
       location: { directory: input.config.opencode.workspaceDir },
     });
 
-    const instruction = buildDirectPromptInstruction(lang);
-    await client.session.prompt({
-      sessionID: session.id,
-      text: `${instruction}\n\n${input.text}`,
-      ...(input.pngBase64
-        ? {
-            files: [
-              {
-                uri: toPngDataUri(input.pngBase64),
-                source: { type: "inline" as const },
-                name: "selection.png",
-              },
-            ],
-          }
-        : {}),
-      metadata: {
-        tuxSelectDisplayText: input.text,
-      },
-    });
+    let unsubscribe: (() => void) | undefined;
+    if (input.onUpdate) {
+      const sub = this.subscribeSessionInternal(session.id, input.onUpdate);
+      unsubscribe = sub.unsubscribe;
+      await sub.ready;
+    }
 
-    return { sessionId: session.id };
+    const instruction = buildDirectPromptInstruction(lang);
+    try {
+      await client.session.prompt({
+        sessionID: session.id,
+        text: `${instruction}\n\n${input.text}`,
+        ...(input.pngBase64
+          ? {
+              files: [
+                {
+                  uri: toPngDataUri(input.pngBase64),
+                  source: { type: "inline" as const },
+                  name: "selection.png",
+                },
+              ],
+            }
+          : {}),
+        metadata: {
+          tuxSelectDisplayText: input.text,
+        },
+      });
+    } catch (error) {
+      unsubscribe?.();
+      throw error;
+    }
+
+    return {
+      sessionId: session.id,
+      ...(unsubscribe ? { unsubscribe } : {}),
+    };
+  }
+
+  /**
+   * Clears read-only deny-all triage permissions on a session so subsequent
+   * follow-up prompts or OpenCode handoffs can use tools normally.
+   */
+  async unlockTriageSession(sessionId: string): Promise<void> {
+    if (!this.triageLockedSessions.has(sessionId)) {
+      return;
+    }
+    const client = await this.requireClient();
+    if (typeof client.session.update === "function") {
+      await client.session.update({
+        sessionID: sessionId,
+        permissions: [],
+      });
+    }
+    this.triageLockedSessions.delete(sessionId);
   }
 
   async sendFollowUp(sessionId: string, text: string): Promise<void> {
+    await this.unlockTriageSession(sessionId);
     const client = await this.requireClient();
-
-    if (this.triageLockedSessions.has(sessionId)) {
-      if (typeof client.session.update === "function") {
-        await client.session.update({
-          sessionID: sessionId,
-          permissions: [],
-        });
-      }
-      this.triageLockedSessions.delete(sessionId);
-    }
 
     await client.session.prompt({
       sessionID: sessionId,
@@ -360,8 +411,31 @@ export class OpenCodeBridge {
     const client = await this.requireClient();
     const messages = await client.session.context({ sessionID: sessionId });
     const mapped: WidgetMessage[] = [];
+    let nextAssistantIsTriage = false;
 
     for (const msg of messages) {
+      if (msg.type === "user") {
+        const metadata = msg.metadata as Record<string, unknown> | undefined;
+        nextAssistantIsTriage = metadata?.tuxSelectKind === "triage";
+        const widgetMsg = mapMessageToWidget(msg);
+        if (widgetMsg) {
+          mapped.push(widgetMsg);
+        }
+        continue;
+      }
+
+      if (msg.type === "assistant") {
+        const widgetMsg = mapMessageToWidget(msg, {
+          parseTriageSummary: nextAssistantIsTriage,
+        });
+        nextAssistantIsTriage = false;
+        if (widgetMsg) {
+          mapped.push(widgetMsg);
+        }
+        continue;
+      }
+
+      nextAssistantIsTriage = false;
       const widgetMsg = mapMessageToWidget(msg);
       if (widgetMsg) {
         mapped.push(widgetMsg);
@@ -371,27 +445,48 @@ export class OpenCodeBridge {
     return mapped;
   }
 
-  subscribeSession(
+  private subscribeSessionInternal(
     sessionId: string,
     onUpdate: (update: MappedSessionUpdate) => void,
-  ): () => void {
+    options?: { emitErrorOnInitFailure?: boolean },
+  ): { unsubscribe: () => void; ready: Promise<void> } {
     const controller = new AbortController();
     let closed = false;
     const toolNamesById = new Map<string, string>();
 
+    let resolveReady!: () => void;
+    let rejectReady!: (error: unknown) => void;
+    const ready = new Promise<void>((resolve, reject) => {
+      resolveReady = resolve;
+      rejectReady = reject;
+    });
+    let readySettled = false;
+    const settleReady = () => {
+      if (!readySettled) {
+        readySettled = true;
+        resolveReady();
+      }
+    };
+
     const run = async () => {
+      let iterator: AsyncIterator<OpenCodeEvent> | undefined;
       try {
         const client = await this.requireClient();
         if (closed || controller.signal.aborted) {
+          settleReady();
           return;
         }
 
         const stream = client.event.subscribe({
           signal: controller.signal,
         });
+        iterator = stream[Symbol.asyncIterator]();
+        let nextPromise = iterator.next();
+        settleReady();
 
-        for await (const event of stream) {
-          if (closed || controller.signal.aborted) {
+        while (!closed && !controller.signal.aborted) {
+          const { value: event, done } = await nextPromise;
+          if (done || closed || controller.signal.aborted) {
             break;
           }
 
@@ -416,8 +511,25 @@ export class OpenCodeBridge {
             }
             onUpdate(mapped);
           }
+
+          nextPromise = iterator.next();
         }
       } catch (error) {
+        if (!readySettled) {
+          readySettled = true;
+          if (options?.emitErrorOnInitFailure) {
+            resolveReady();
+            if (!closed && !controller.signal.aborted) {
+              onUpdate({
+                type: "activity",
+                activity: { phase: "error", detail: getErrorMessage(error) },
+              });
+            }
+            return;
+          }
+          rejectReady(error);
+          return;
+        }
         if (closed || controller.signal.aborted) {
           return;
         }
@@ -425,15 +537,35 @@ export class OpenCodeBridge {
           type: "activity",
           activity: { phase: "error", detail: getErrorMessage(error) },
         });
+      } finally {
+        if (closed || controller.signal.aborted) {
+          void iterator?.return?.().catch(() => {});
+        }
       }
     };
 
     void run();
 
-    return () => {
+    const unsubscribe = () => {
       closed = true;
       controller.abort();
+      settleReady();
     };
+
+    return { unsubscribe, ready };
+  }
+
+  subscribeSession(
+    sessionId: string,
+    onUpdate: (update: MappedSessionUpdate) => void,
+  ): () => void {
+    const { unsubscribe, ready } = this.subscribeSessionInternal(
+      sessionId,
+      onUpdate,
+      { emitErrorOnInitFailure: true },
+    );
+    void ready.catch(() => {});
+    return unsubscribe;
   }
 
   getEndpointUrl(): string | null {

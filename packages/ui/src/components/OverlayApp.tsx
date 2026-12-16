@@ -14,6 +14,7 @@ import {
   type OverlayVoiceState,
   type SessionUiUpdate,
 } from "../bridge.js";
+import { applyStreamingMessageUpdate } from "../utils/ui-logic.js";
 import { FloatingWidget } from "./FloatingWidget.js";
 import { SelectionOverlay } from "./SelectionOverlay.js";
 
@@ -133,43 +134,8 @@ export function OverlayApp() {
         break;
 
       case "text_delta":
-        setMessages((prev) => {
-          const idx = prev.findIndex((m) => m.id === update.messageId);
-          if (idx === -1) {
-            return [
-              ...prev,
-              {
-                id: update.messageId,
-                role: "assistant",
-                text: update.delta,
-                createdAt: Date.now(),
-              },
-            ];
-          }
-          return prev.map((msg, i) =>
-            i === idx ? { ...msg, text: msg.text + update.delta } : msg,
-          );
-        });
-        break;
-
       case "text_ended":
-        setMessages((prev) => {
-          const idx = prev.findIndex((m) => m.id === update.messageId);
-          if (idx === -1) {
-            return [
-              ...prev,
-              {
-                id: update.messageId,
-                role: "assistant",
-                text: update.text,
-                createdAt: Date.now(),
-              },
-            ];
-          }
-          return prev.map((msg, i) =>
-            i === idx ? { ...msg, text: update.text } : msg,
-          );
-        });
+        setMessages((prev) => applyStreamingMessageUpdate(prev, update));
         break;
 
       case "permission":
@@ -302,7 +268,18 @@ export function OverlayApp() {
   const handleReplyPermission = useCallback(
     async (permissionId: string, decision: "allow" | "deny") => {
       setPendingPermission(null);
-      await bridge?.replyPermission(permissionId, decision);
+      try {
+        await bridge?.replyPermission(permissionId, decision);
+        setActivity((prev) =>
+          prev.phase === "permission" ? { phase: "thinking" } : prev,
+        );
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        setActivity((prev) =>
+          prev.phase === "permission" ? { phase: "error", detail: msg } : prev,
+        );
+        setErrorText(msg);
+      }
     },
     [bridge],
   );

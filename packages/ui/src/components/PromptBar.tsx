@@ -137,6 +137,27 @@ export function PromptBar({
     }
   }, [cancelRecording, cancelVoiceSignal, recorderStatus]);
 
+  useEffect(() => {
+    if (recorderStatus !== "listening") {
+      return;
+    }
+    const handleWindowKeyDown = (event: KeyboardEvent) => {
+      if (
+        !event.defaultPrevented &&
+        event.key === "Enter" &&
+        !event.shiftKey &&
+        !event.isComposing
+      ) {
+        event.preventDefault();
+        stopRecording();
+      }
+    };
+    window.addEventListener("keydown", handleWindowKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleWindowKeyDown);
+    };
+  }, [recorderStatus, stopRecording]);
+
   const showGhost =
     value.length === 0 &&
     typeof ghostSuggestion === "string" &&
@@ -155,6 +176,10 @@ export function PromptBar({
 
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
+      if (recorderStatus === "listening") {
+        stopRecording();
+        return;
+      }
       const trimmed = value.trim();
       if (trimmed.length > 0 && !disabled) {
         onSubmit(trimmed);
