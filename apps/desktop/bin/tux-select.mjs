@@ -4,13 +4,13 @@ import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ConfigStore } from "../../../packages/core/dist/index.js";
 import {
+  ConfigStore,
   getSocketPath,
+  runDoctor,
   sendIpcCommand,
   setAutostart,
-} from "../../../packages/platform-linux/dist/index.js";
-import { runDoctor } from "../dist/doctor.js";
+} from "../dist/cli-runtime.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

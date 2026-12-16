@@ -12,8 +12,6 @@
     "apps/desktop/bin",
     "apps/desktop/dist",
     "apps/desktop/assets",
-    "packages/core/dist",
-    "packages/platform-linux/dist",
     "packages/ui/dist",
     "LICENSE",
     "README.md",
@@ -25,6 +23,11 @@
   ],
   "engines": {
     "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "@opencode/client": "^2.5.1",
+    "electron": "^45.8.0",
+    "zod": "^3.25.0"
   },
   "scripts": {
     "build": "npm run build --workspaces --if-present",

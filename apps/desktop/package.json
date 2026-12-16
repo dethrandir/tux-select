@@ -5,7 +5,7 @@
   "private": true,
   "main": "./dist/main.js",
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node scripts/bundle.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
