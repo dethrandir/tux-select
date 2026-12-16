@@ -29,3 +29,25 @@ export {
   tr,
   type TranslationKey,
 } from "./i18n/index.js";
+export {
+  OpenCodeBridge,
+  type OpenCodeBridgeOptions,
+  type OpenCodeClientOptions,
+  type OpenCodeServiceAdapter,
+} from "./opencode/bridge.js";
+export { mapOpenCodeEvent } from "./opencode/event-mapper.js";
+export {
+  buildDirectPromptInstruction,
+  buildTriagePrompt,
+} from "./opencode/prompts.js";
+export { parseTriageResponse } from "./opencode/triage-parser.js";
+export type {
+  AgentActivity,
+  AgentActivityPhase,
+  ConnectionState,
+  MappedSessionUpdate,
+  PendingPermission,
+  TriageResult,
+  WidgetMessage,
+  WidgetMessageTool,
+} from "./opencode/types.js";
