@@ -20,6 +20,23 @@ export {
   resolveConfigPath,
 } from "./config/store.js";
 export {
+  type DetectedOpenCodeInstall,
+  detectOpenCodeInstall,
+  KNOWN_TERMINAL_COMMANDS,
+  type ProbeDeps,
+} from "./handoff/detector.js";
+export {
+  HandoffError,
+  type HandoffErrorCode,
+  type HandoffPlan,
+  type HandoffTargetPreference,
+  launchHandoff,
+  type ResolvedHandoffTarget,
+  resolveHandoffPlan,
+  type ResolveHandoffPlanInput,
+  type SpawnImpl,
+} from "./handoff/launcher.js";
+export {
   createTranslator,
   en,
   getAvailableLocales,
