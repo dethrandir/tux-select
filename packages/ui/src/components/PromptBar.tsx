@@ -50,7 +50,13 @@ export function PromptBar({
   const autoListenTriggeredRef = useRef(false);
   const lastCancelSignalRef = useRef(cancelVoiceSignal);
 
-  const recorder = useVoiceRecorder({
+  const {
+    status: recorderStatus,
+    level: recorderLevel,
+    start: startRecording,
+    stop: stopRecording,
+    cancel: cancelRecording,
+  } = useVoiceRecorder({
     transcribeAudio,
     onTranscript: (transcript) => {
       if (autoListenTriggeredRef.current) {
@@ -62,19 +68,29 @@ export function PromptBar({
       onChange(next);
       inputRef.current?.focus();
     },
+    onEmptyTranscript: () => {
+      if (autoListenTriggeredRef.current || autoListenActive) {
+        autoListenTriggeredRef.current = false;
+        onCancelAutoListen?.();
+      }
+    },
     onCancel: () => {
       autoListenTriggeredRef.current = false;
       onCancelAutoListen?.();
     },
     onError: (msg) => {
+      const wasAutoListen = autoListenTriggeredRef.current || autoListenActive;
       autoListenTriggeredRef.current = false;
+      if (wasAutoListen) {
+        onCancelAutoListen?.();
+      }
       onVoiceError?.(msg);
     },
   });
 
   useEffect(() => {
-    onVoiceStatusChange?.(recorder.status);
-  }, [onVoiceStatusChange, recorder.status]);
+    onVoiceStatusChange?.(recorderStatus);
+  }, [onVoiceStatusChange, recorderStatus]);
 
   useEffect(() => {
     if (autoFocus) {
@@ -88,32 +104,44 @@ export function PromptBar({
   }, [autoFocus]);
 
   useEffect(() => {
+    if (!autoListenActive) {
+      if (recorderStatus === "idle") {
+        autoListenTriggeredRef.current = false;
+      }
+      return;
+    }
+
     if (
-      autoListenActive &&
       voiceEnabled &&
       sttConfigured &&
-      recorder.status === "idle" &&
+      recorderStatus === "idle" &&
       !autoListenTriggeredRef.current
     ) {
       autoListenTriggeredRef.current = true;
-      void recorder.start();
+      void startRecording();
     }
-  }, [autoListenActive, recorder, sttConfigured, voiceEnabled]);
+  }, [
+    autoListenActive,
+    recorderStatus,
+    startRecording,
+    sttConfigured,
+    voiceEnabled,
+  ]);
 
   useEffect(() => {
     if (cancelVoiceSignal !== lastCancelSignalRef.current) {
       lastCancelSignalRef.current = cancelVoiceSignal;
-      if (recorder.status === "listening") {
-        recorder.cancel();
+      if (recorderStatus === "listening") {
+        cancelRecording();
       }
     }
-  }, [cancelVoiceSignal, recorder]);
+  }, [cancelRecording, cancelVoiceSignal, recorderStatus]);
 
   const showGhost =
     value.length === 0 &&
     typeof ghostSuggestion === "string" &&
     ghostSuggestion.trim().length > 0 &&
-    recorder.status === "idle";
+    recorderStatus === "idle";
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Tab") {
@@ -139,11 +167,11 @@ export function PromptBar({
       onVoiceError?.(t("error.sttUnconfigured"));
       return;
     }
-    if (recorder.status === "listening") {
-      recorder.stop();
-    } else if (recorder.status === "idle") {
+    if (recorderStatus === "listening") {
+      stopRecording();
+    } else if (recorderStatus === "idle") {
       autoListenTriggeredRef.current = false;
-      void recorder.start();
+      void startRecording();
     }
   };
 
@@ -155,17 +183,17 @@ export function PromptBar({
   };
 
   const micTitle =
-    recorder.status === "listening"
+    recorderStatus === "listening"
       ? t("prompt.micListening")
-      : recorder.status === "transcribing"
+      : recorderStatus === "transcribing"
         ? t("prompt.micTranscribing")
         : t("prompt.micTooltip");
 
   const micClass = [
     "ts-prompt-btn",
     "ts-mic-btn",
-    recorder.status === "listening" ? "is-listening" : "",
-    recorder.status === "transcribing" ? "is-transcribing" : "",
+    recorderStatus === "listening" ? "is-listening" : "",
+    recorderStatus === "transcribing" ? "is-transcribing" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -199,12 +227,12 @@ export function PromptBar({
             type="button"
             className={micClass}
             onClick={handleMicClick}
-            disabled={disabled || recorder.status === "transcribing"}
+            disabled={disabled || recorderStatus === "transcribing"}
             title={micTitle}
             aria-label={micTitle}
             style={
-              recorder.status === "listening"
-                ? { transform: `scale(${1 + recorder.level * 0.14})` }
+              recorderStatus === "listening"
+                ? { transform: `scale(${1 + recorderLevel * 0.14})` }
                 : undefined
             }
           >

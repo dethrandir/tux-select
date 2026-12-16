@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   acceptGhostSuggestion,
+  computeWidgetShapeRect,
   renderSafeMarkdown,
   shouldSkipSelectionForKey,
 } from "../../utils/ui-logic.js";
@@ -112,5 +113,43 @@ describe("renderSafeMarkdown", () => {
       sanitize: (raw) => raw.replace("ok", "sanitized"),
     });
     expect(html).toContain("sanitized");
+  });
+});
+
+describe("computeWidgetShapeRect", () => {
+  it("uses untransformed offset dimensions and rounds coordinates", () => {
+    expect(
+      computeWidgetShapeRect({
+        x: 120.4,
+        y: 84.6,
+        offsetWidth: 420,
+        offsetHeight: 196,
+        fallbackWidth: 420,
+        fallbackHeight: 180,
+      }),
+    ).toEqual({
+      x: 120,
+      y: 85,
+      width: 420,
+      height: 196,
+    });
+  });
+
+  it("falls back to default dimensions when layout size is zero", () => {
+    expect(
+      computeWidgetShapeRect({
+        x: 24,
+        y: 36,
+        offsetWidth: 0,
+        offsetHeight: 0,
+        fallbackWidth: 420,
+        fallbackHeight: 180,
+      }),
+    ).toEqual({
+      x: 24,
+      y: 36,
+      width: 420,
+      height: 180,
+    });
   });
 });

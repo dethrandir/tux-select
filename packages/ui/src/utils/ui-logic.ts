@@ -15,6 +15,37 @@ export interface GhostAcceptResult {
   nextValue: string;
 }
 
+export interface WidgetRectInput {
+  x: number;
+  y: number;
+  offsetWidth: number;
+  offsetHeight: number;
+  fallbackWidth: number;
+  fallbackHeight: number;
+}
+
+/**
+ * Computes an integer Wayland surface shape rect from layout coordinates and
+ * untransformed `offsetWidth`/`offsetHeight` (ignoring CSS transform animations).
+ */
+export function computeWidgetShapeRect(input: WidgetRectInput): {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+} {
+  const width =
+    input.offsetWidth > 0 ? input.offsetWidth : input.fallbackWidth;
+  const height =
+    input.offsetHeight > 0 ? input.offsetHeight : input.fallbackHeight;
+  return {
+    x: Math.round(input.x),
+    y: Math.round(input.y),
+    width: Math.max(0, Math.round(width)),
+    height: Math.max(0, Math.round(height)),
+  };
+}
+
 export interface MarkdownRenderOptions {
   sanitize?: (html: string) => string;
   copyLabel?: string;

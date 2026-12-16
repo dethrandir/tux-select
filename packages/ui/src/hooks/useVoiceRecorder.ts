@@ -8,6 +8,7 @@ export interface UseVoiceRecorderOptions {
     mimeType: string,
   ) => Promise<{ text: string }>;
   onTranscript: (text: string) => void;
+  onEmptyTranscript?: () => void;
   onCancel?: () => void;
   onError?: (message: string) => void;
   silenceTimeoutMs?: number;
@@ -54,6 +55,7 @@ export function useVoiceRecorder(
   const {
     transcribeAudio,
     onTranscript,
+    onEmptyTranscript,
     onCancel,
     onError,
     silenceTimeoutMs = 1500,
@@ -65,6 +67,7 @@ export function useVoiceRecorder(
   const [level, setLevel] = useState(0);
 
   const statusRef = useRef<VoiceRecorderStatus>("idle");
+  const startingRef = useRef(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -75,12 +78,14 @@ export function useVoiceRecorder(
   const callbacksRef = useRef({
     transcribeAudio,
     onTranscript,
+    onEmptyTranscript,
     onCancel,
     onError,
   });
   callbacksRef.current = {
     transcribeAudio,
     onTranscript,
+    onEmptyTranscript,
     onCancel,
     onError,
   };
@@ -125,7 +130,7 @@ export function useVoiceRecorder(
   }, [cleanupMedia, setStatusSynced]);
 
   const cancel = useCallback(() => {
-    if (statusRef.current !== "listening") {
+    if (statusRef.current !== "listening" && !startingRef.current) {
       return;
     }
     cancelledRef.current = true;
@@ -140,7 +145,7 @@ export function useVoiceRecorder(
   }, [cleanupMedia, setStatusSynced]);
 
   const start = useCallback(async () => {
-    if (statusRef.current !== "idle") {
+    if (statusRef.current !== "idle" || startingRef.current) {
       return;
     }
 
@@ -153,11 +158,18 @@ export function useVoiceRecorder(
       return;
     }
 
+    startingRef.current = true;
     cancelledRef.current = false;
     chunksRef.current = [];
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (cancelledRef.current) {
+        for (const track of stream.getTracks()) {
+          track.stop();
+        }
+        return;
+      }
       streamRef.current = stream;
 
       const mimeType = pickMimeType();
@@ -176,8 +188,14 @@ export function useVoiceRecorder(
         chunksRef.current = [];
         recorderRef.current = null;
 
-        if (wasCancelled || recordedChunks.length === 0) {
+        if (wasCancelled) {
           setStatusSynced("idle");
+          return;
+        }
+
+        if (recordedChunks.length === 0) {
+          setStatusSynced("idle");
+          callbacksRef.current.onEmptyTranscript?.();
           return;
         }
 
@@ -198,6 +216,8 @@ export function useVoiceRecorder(
             const text = result.text.trim();
             if (text.length > 0) {
               callbacksRef.current.onTranscript(text);
+            } else {
+              callbacksRef.current.onEmptyTranscript?.();
             }
           })
           .catch((error: unknown) => {
@@ -263,6 +283,8 @@ export function useVoiceRecorder(
       setStatusSynced("idle");
       const msg = error instanceof Error ? error.message : String(error);
       callbacksRef.current.onError?.(msg);
+    } finally {
+      startingRef.current = false;
     }
   }, [
     cleanupMedia,

@@ -23,6 +23,7 @@ import { ActivityPill } from "./ActivityPill.js";
 import { MessageBubble } from "./MessageBubble.js";
 import { PermissionPill } from "./PermissionPill.js";
 import { PromptBar } from "./PromptBar.js";
+import { computeWidgetShapeRect } from "../utils/ui-logic.js";
 
 export interface FloatingWidgetProps {
   workArea: LogicalRect;
@@ -136,16 +137,17 @@ export function FloatingWidget({
       if (!el) {
         return;
       }
-      const rect = el.getBoundingClientRect();
       const pos = overridePos ?? positionRef.current;
-      const width = rect.width > 0 ? rect.width : DEFAULT_WIDGET_WIDTH;
-      const height = rect.height > 0 ? rect.height : DEFAULT_WIDGET_HEIGHT;
-      onUpdateShape({
-        x: Math.round(overridePos ? pos.x : rect.left || pos.x),
-        y: Math.round(overridePos ? pos.y : rect.top || pos.y),
-        width: Math.round(width),
-        height: Math.round(height),
-      });
+      onUpdateShape(
+        computeWidgetShapeRect({
+          x: pos.x,
+          y: pos.y,
+          offsetWidth: el.offsetWidth,
+          offsetHeight: el.offsetHeight,
+          fallbackWidth: DEFAULT_WIDGET_WIDTH,
+          fallbackHeight: DEFAULT_WIDGET_HEIGHT,
+        }),
+      );
     },
     [onUpdateShape],
   );
@@ -167,18 +169,16 @@ export function FloatingWidget({
     setPosition(nextPos);
   }, [anchor, workArea]);
 
-  // Keep Wayland surface shape synced with exact widget bounding box.
+  // Keep Wayland surface shape synced with exact untransformed widget bounds.
   useLayoutEffect(() => {
-    const el = widgetRef.current;
-    if (!el) {
-      return;
-    }
-
     if (!isDraggingRef.current) {
       emitShape();
     }
+  }, [emitShape, position.x, position.y]);
 
-    if (typeof ResizeObserver === "undefined") {
+  useLayoutEffect(() => {
+    const el = widgetRef.current;
+    if (!el || typeof ResizeObserver === "undefined") {
       return;
     }
 
@@ -186,12 +186,11 @@ export function FloatingWidget({
       if (isDraggingRef.current) {
         return;
       }
-      const rect = el.getBoundingClientRect();
       const clamped = clampPointToWorkArea(
         positionRef.current,
         {
-          width: rect.width || DEFAULT_WIDGET_WIDTH,
-          height: rect.height || DEFAULT_WIDGET_HEIGHT,
+          width: el.offsetWidth || DEFAULT_WIDGET_WIDTH,
+          height: el.offsetHeight || DEFAULT_WIDGET_HEIGHT,
         },
         workArea,
       );
@@ -210,7 +209,7 @@ export function FloatingWidget({
     return () => {
       observer.disconnect();
     };
-  }, [emitShape, position.x, position.y, workArea]);
+  }, [emitShape, workArea]);
 
   // Auto-scroll message stream when bubbles grow or stream.
   useEffect(() => {

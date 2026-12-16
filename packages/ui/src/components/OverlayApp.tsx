@@ -86,6 +86,7 @@ export function OverlayApp() {
   const [autoListenActive, setAutoListenActive] = useState(false);
   const [draft, setDraft] = useState("");
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [initGeneration, setInitGeneration] = useState(0);
 
   const t = useMemo(() => createTranslator(language), [language]);
 
@@ -95,6 +96,8 @@ export function OverlayApp() {
       payload.theme.resolved,
     );
     applyThemeTokens(resolvedTheme, payload.theme.glassOpacity);
+
+    setInitGeneration((g) => g + 1);
 
     setLanguage(payload.language || "en");
     setWorkArea(payload.workArea);
@@ -372,6 +375,7 @@ export function OverlayApp() {
 
   return (
     <FloatingWidget
+      key={initGeneration}
       workArea={workArea}
       anchor={anchor}
       selectionRect={selectionRect}

@@ -14,9 +14,11 @@ export {
 } from "./hooks/useVoiceRecorder.js";
 export {
   acceptGhostSuggestion,
+  computeWidgetShapeRect,
   renderSafeMarkdown,
   shouldSkipSelectionForKey,
   type GhostAcceptResult,
   type KeyFilterInput,
   type MarkdownRenderOptions,
+  type WidgetRectInput,
 } from "./utils/ui-logic.js";
