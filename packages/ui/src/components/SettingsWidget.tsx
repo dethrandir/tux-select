@@ -56,6 +56,10 @@ function createBrowserFallbackConfig(): AppConfig {
   };
 }
 
+function toErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 function ToggleSwitch({
   checked,
   label,
@@ -97,6 +101,7 @@ export function SettingsWidget() {
   const [agents, setAgents] = useState<OpenCodeAgentOption[]>([]);
   const [hasApiKey, setHasApiKey] = useState(false);
   const [apiKeyDraft, setApiKeyDraft] = useState("");
+  const [apiKeyError, setApiKeyError] = useState<string | null>(null);
   const [testState, setTestState] = useState<{
     status: "idle" | "testing" | "ok" | "error";
     message?: string;
@@ -205,7 +210,7 @@ export function SettingsWidget() {
     } catch (error) {
       setOpenCodeStatus({
         status: "service_error",
-        message: error instanceof Error ? error.message : String(error),
+        message: toErrorMessage(error),
       });
     }
   }, [bridge]);
@@ -274,36 +279,47 @@ export function SettingsWidget() {
     if (!trimmed || !bridge) {
       return;
     }
-    await bridge.setSttApiKey(trimmed);
-    setApiKeyDraft("");
-    setHasApiKey(true);
-    setTestState({ status: "idle" });
-    flashSaved();
+    setApiKeyError(null);
+    try {
+      await bridge.setSttApiKey(trimmed);
+      setApiKeyDraft("");
+      setHasApiKey(true);
+      setTestState({ status: "idle" });
+      flashSaved();
+    } catch (error) {
+      setApiKeyError(toErrorMessage(error));
+    }
   }, [apiKeyDraft, bridge, flashSaved]);
 
   const handleClearApiKey = useCallback(async () => {
     if (!bridge) {
       return;
     }
-    await bridge.setSttApiKey(null);
-    setApiKeyDraft("");
-    setHasApiKey(false);
-    setTestState({ status: "idle" });
-    flashSaved();
+    setApiKeyError(null);
+    try {
+      await bridge.setSttApiKey(null);
+      setApiKeyDraft("");
+      setHasApiKey(false);
+      setTestState({ status: "idle" });
+      flashSaved();
+    } catch (error) {
+      setApiKeyError(toErrorMessage(error));
+    }
   }, [bridge, flashSaved]);
 
   const handleTestStt = useCallback(async () => {
     if (!bridge) {
       return;
     }
+    setApiKeyError(null);
     setTestState({ status: "testing" });
-    await flushPendingSave();
-    if (apiKeyDraft.trim()) {
-      await bridge.setSttApiKey(apiKeyDraft.trim());
-      setApiKeyDraft("");
-      setHasApiKey(true);
-    }
     try {
+      await flushPendingSave();
+      if (apiKeyDraft.trim()) {
+        await bridge.setSttApiKey(apiKeyDraft.trim());
+        setApiKeyDraft("");
+        setHasApiKey(true);
+      }
       const result = await bridge.testSttConnection();
       if (result.ok) {
         setTestState({ status: "ok", message: t("settings.voice.testOk") });
@@ -316,7 +332,7 @@ export function SettingsWidget() {
     } catch (error) {
       setTestState({
         status: "error",
-        message: error instanceof Error ? error.message : String(error),
+        message: toErrorMessage(error),
       });
     }
   }, [apiKeyDraft, bridge, flushPendingSave, t]);
@@ -828,7 +844,12 @@ export function SettingsWidget() {
                     placeholder={
                       hasApiKey ? t("settings.voice.apiKeySaved") : "sk-..."
                     }
-                    onChange={(event) => setApiKeyDraft(event.target.value)}
+                    onChange={(event) => {
+                      setApiKeyDraft(event.target.value);
+                      if (apiKeyError) {
+                        setApiKeyError(null);
+                      }
+                    }}
                     onKeyDown={(event) => {
                       if (event.key === "Enter") {
                         event.preventDefault();
@@ -855,6 +876,9 @@ export function SettingsWidget() {
                     </button>
                   ) : null}
                 </div>
+                {apiKeyError ? (
+                  <div className="ts-inline-hint is-error">{apiKeyError}</div>
+                ) : null}
               </div>
 
               <div className="ts-field-row">
