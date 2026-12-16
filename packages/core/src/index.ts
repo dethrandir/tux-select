@@ -51,3 +51,21 @@ export type {
   WidgetMessage,
   WidgetMessageTool,
 } from "./opencode/types.js";
+export {
+  finalizeAutoListen,
+  resolveSelectionVoiceAction,
+} from "./voice/controller.js";
+export { OpenAiCompatibleSttProvider } from "./voice/openai-provider.js";
+export {
+  type AutoListenDecision,
+  type AutoListenFinalizeInput,
+  type OpenAiCompatibleSttProviderOptions,
+  SttError,
+  type SttErrorCode,
+  type SttErrorOptions,
+  type SttProvider,
+  type SttTranscribeOptions,
+  type SttTranscriptionResult,
+  type VoiceSelectionDecision,
+  type VoiceSelectionInput,
+} from "./voice/types.js";
