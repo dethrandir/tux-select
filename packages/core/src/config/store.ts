@@ -4,10 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import {
   type AppConfig,
+  type ConfigPatch,
   createAppConfigSchema,
   createDefaultConfig,
   type DeepPartial,
 } from "./schema.js";
+
+export type { ConfigPatch };
 
 export interface ConfigStoreOptions {
   configPath?: string;
@@ -21,7 +24,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 function mergeConfig(
   current: AppConfig,
-  patch: DeepPartial<AppConfig>,
+  patch: ConfigPatch,
 ): Record<string, unknown> {
   const result: Record<string, unknown> = { ...current };
 
@@ -29,12 +32,21 @@ function mergeConfig(
     if (patchValue === undefined) {
       continue;
     }
+    if (patchValue === null) {
+      delete result[key];
+      continue;
+    }
 
     const currentValue = result[key];
     if (isPlainObject(patchValue) && isPlainObject(currentValue)) {
       const nested: Record<string, unknown> = { ...currentValue };
       for (const [nestedKey, nestedValue] of Object.entries(patchValue)) {
-        if (nestedValue !== undefined) {
+        if (nestedValue === undefined) {
+          continue;
+        }
+        if (nestedValue === null) {
+          delete nested[nestedKey];
+        } else {
           nested[nestedKey] = nestedValue;
         }
       }
@@ -108,7 +120,7 @@ export class ConfigStore {
     return createDefaultConfig(this.homeDir);
   }
 
-  async save(partial: DeepPartial<AppConfig>): Promise<AppConfig> {
+  async save(partial: ConfigPatch | DeepPartial<AppConfig>): Promise<AppConfig> {
     const run = async (): Promise<AppConfig> => {
       const current = await this.load();
       const merged = mergeConfig(current, partial);

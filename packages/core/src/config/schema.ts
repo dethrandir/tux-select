@@ -71,10 +71,14 @@ export const AppConfigSchema = createAppConfigSchema();
 export type AppConfig = z.infer<typeof AppConfigSchema>;
 
 export type DeepPartial<T> = {
-  [K in keyof T]?: T[K] extends Record<string, unknown>
-    ? DeepPartial<T[K]>
-    : T[K];
+  [K in keyof T]?: undefined extends T[K]
+    ? Exclude<T[K], undefined> | null
+    : T[K] extends Record<string, unknown>
+      ? DeepPartial<T[K]>
+      : T[K];
 };
+
+export type ConfigPatch = DeepPartial<AppConfig>;
 
 export function createDefaultConfig(homeDir?: string): AppConfig {
   return createAppConfigSchema(homeDir).parse({});

@@ -2,6 +2,7 @@ export {
   type AppConfig,
   AppConfigSchema,
   CaptureConfigSchema,
+  type ConfigPatch,
   createAppConfigSchema,
   createDefaultConfig,
   DEFAULT_CONFIG,

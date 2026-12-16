@@ -141,4 +141,49 @@ describe("ConfigStore", () => {
     expect(finalConfig.capture.freezeOnTrigger).toBe(false);
     expect(finalConfig.onboardingCompleted).toBe(true);
   });
+
+  it("clears optional fields when null is passed while leaving undefined fields intact", async () => {
+    const configPath = join(tempDir, "config.json");
+    const store = new ConfigStore({ configPath, homeDir: tempDir });
+
+    await store.save({
+      capture: { freezeOnTrigger: false, restoreToken: "tok-123" },
+      opencode: {
+        model: { providerID: "anthropic", id: "claude-sonnet-4" },
+        agent: "build",
+        terminalCommand: "kitty",
+        handoffTarget: "cli",
+      },
+      voice: { enabled: true, language: "tr" },
+    });
+
+    const cleared = await store.save({
+      capture: { restoreToken: null },
+      opencode: {
+        model: null,
+        agent: null,
+        terminalCommand: null,
+      },
+      voice: { language: null },
+    });
+
+    expect(cleared.capture.restoreToken).toBeUndefined();
+    expect(cleared.capture.freezeOnTrigger).toBe(false);
+    expect(cleared.opencode.model).toBeUndefined();
+    expect(cleared.opencode.agent).toBeUndefined();
+    expect(cleared.opencode.terminalCommand).toBeUndefined();
+    expect(cleared.opencode.handoffTarget).toBe("cli");
+    expect(cleared.voice.language).toBeUndefined();
+    expect(cleared.voice.enabled).toBe(true);
+
+    const reloaded = await store.load();
+    expect(reloaded.capture.restoreToken).toBeUndefined();
+    expect(reloaded.capture.freezeOnTrigger).toBe(false);
+    expect(reloaded.opencode.model).toBeUndefined();
+    expect(reloaded.opencode.agent).toBeUndefined();
+    expect(reloaded.opencode.terminalCommand).toBeUndefined();
+    expect(reloaded.opencode.handoffTarget).toBe("cli");
+    expect(reloaded.voice.language).toBeUndefined();
+    expect(reloaded.voice.enabled).toBe(true);
+  });
 });
