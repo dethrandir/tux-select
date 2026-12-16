@@ -1,0 +1,39 @@
+{
+  "name": "tux-select",
+  "version": "2.0.0",
+  "type": "module",
+  "private": false,
+  "description": "Linux desktop AI overlay powered by OpenCode",
+  "license": "GPL-3.0",
+  "bin": {
+    "tux-select": "./apps/desktop/bin/tux-select.mjs"
+  },
+  "files": [
+    "apps/desktop/bin",
+    "apps/desktop/dist",
+    "apps/desktop/assets",
+    "packages/core/dist",
+    "packages/platform-linux/dist",
+    "packages/ui/dist",
+    "LICENSE",
+    "README.md",
+    "README_TR.md"
+  ],
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.2.0"
+  }
+}
