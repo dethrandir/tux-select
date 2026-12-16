@@ -42,3 +42,21 @@ export {
   parsePortalIntrospectionXml,
   type PortalAvailability,
 } from "./env/detect.js";
+export {
+  createIpcSocketServer,
+  getSocketPath,
+  sendIpcCommand,
+  type IpcCommand,
+  type IpcSocketServer,
+} from "./ipc/socket.js";
+export {
+  computeAnchoredWidgetPosition,
+  isValidSelection,
+  MIN_SELECTION_PX,
+  type AnchoredWidgetPositionInput,
+  type LogicalPoint,
+} from "./overlay-window/geometry.js";
+export {
+  ShapeSyncController,
+  type ShapeTarget,
+} from "./overlay-window/shape-sync.js";
