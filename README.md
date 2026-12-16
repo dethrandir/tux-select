@@ -1,156 +1,134 @@
 # Tux Select
 
-A lightweight AI tool for Linux that analyzes and explains any screen content—from code snippets and terminal errors to images and text.
-It allows you to quickly take a screenshot, optionally add a prompt, and get an AI-generated response using Google Gemini.
+A lightweight Linux desktop AI overlay powered by **OpenCode** — select any region of your screen or start typing right away to inspect code, terminal errors, logs, and UI in a floating glassmorphic assistant.
 
-Developed by **Bekir Efe Öztürk** GitHub: **@dethrandir23** Email: **efeoztrk23@proton.me**
+Developed by **Bekir Efe Öztürk** · GitHub: [@dethrandir23](https://github.com/dethrandir23) · Email: `efeoztrk23@proton.me`
 
 ---
 
 ## ✨ Features
 
--   🔍 **Image Mode:** Automatically captures your screen and sends it to the AI.
--   💬 **Prompt Mode:** Text-only mode — type your question and get an answer.
--   🖼️💬 **Image + Prompt Mode:** Combine screenshot + text prompt for better context.
--   🧼 **Auto-Cleanup:** Automatically cleans up temporary screenshot files.
--   ⚡ **Fast & Global:** Works with global system shortcuts and runs from anywhere.
--   🛠️ **Native Integration:** KDE-friendly (uses `spectacle` and `kdialog` when available, supports `zenity` as fallback).
--   📦 **Easy Setup:** Comes with automated install and uninstall scripts.
+- **Single-Shortcut Workflow (`Alt+Shift+Space`):** One global shortcut handles everything:
+  - **Drag to select:** Instantly freezes your screen for crisp region selection, then runs a fast read-only visual triage with a one-press `Tab` ghost suggestion.
+  - **Type to skip:** Start typing right after triggering to dismiss the overlay and ask a text question immediately.
+- **Live OpenCode Agent & Permissions:** Streams responses, shows live thinking/tool/skill activity, and lets you approve or deny tool permissions inline.
+- **One-Click OpenCode Handoff:** Hand the active session directly off to **OpenCode CLI** (in your terminal) or **OpenCode Desktop** to continue full-workspace work.
+- **Optional Voice Input:** OpenAI-compatible Speech-to-Text (`whisper-1` or local Whisper endpoints) with optional auto-listen right after region selection and keyring API key storage (`secret-tool` / `safeStorage`).
+- **Native Linux Tray & Wayland Support:** Runs as a lightweight system tray daemon with localized menus (English & Turkish), click-through floating cards (`wl_surface.set_input_region` / XShape), and `dark` / `light` / `system` themes.
 
 ---
 
-## 📦 Requirements
+## 📦 Prerequisites
 
-The following must be installed on your system:
-
--   `spectacle` (for screenshots)
--   `kdialog` or `zenity` (for dialogs)
--   Python 3.10+
--   A Google Gemini API key
+- **Node.js** `>= 22.0.0`
+- **OpenCode** installed and authenticated:
+  ```bash
+  # Verify OpenCode is installed and authenticated
+  opencode --version
+  opencode auth login
+  ```
+- **Linux Desktop:** Wayland (KDE Plasma 6, GNOME, Hyprland, Sway, COSMIC) or X11.
 
 ---
 
 ## 🛠️ Installation
 
-Tux Select comes with automated scripts to handle virtual environments, dependencies, and path integration.
+Install globally via npm:
 
-1.  **Clone the repository (or download source):**
-    ```bash
-    git clone [https://github.com/dethrandir23/tux-select.git](https://github.com/dethrandir23/tux-select.git)
-    cd tux-select
-    ```
+```bash
+npm install -g tux-select
+```
 
-2.  **Run the setup script:**
+Or run from source in this repository:
 
-    * **🇺🇸 English:**
-        ```bash
-        chmod +x setup.sh
-        ./setup.sh
-        ```
+```bash
+git clone https://github.com/dethrandir23/tux-select.git
+cd tux-select
+npm install
+npm run build
+npm link
+```
 
-    * **🇹🇷 Türkçe:**
-        ```bash
-        chmod +x setup-tr.sh
-        ./setup-tr.sh
-        ```
+Verify your environment, portals, desktop entry, and OpenCode connection:
 
-The script will:
-* Install the application to `~/.local/share/tux-select`.
-* Create a dedicated Python virtual environment.
-* Install required Python libraries.
-* Ask for your Gemini API Key (if not already set).
-* Create a global command `tux-select` in `~/.local/bin`.
-* Create a Desktop Entry (so it appears in your App Launcher).
+```bash
+tux-select doctor
+```
 
 ---
 
-## 🔑 API Key Setup
+## 🚀 Usage & CLI Commands
 
-The installation script will ask for your key automatically. However, if you need to update it manually later:
-
-Edit the file:
-`~/.gemini_api_key`
+Start the background tray daemon:
 
 ```bash
-echo "YOUR_NEW_API_KEY_HERE" > ~/.gemini_api_key
-````
-
------
-
-## 🚀 Usage
-
-Since the installer adds the application to your PATH, you can run it from **any terminal window** simply by typing:
-
-```bash
-tux-select --mode <image|prompt|image_and_prompt>
+tux-select start
 ```
 
-### Examples:
+All CLI subcommands:
 
-```bash
-tux-select --mode image
-tux-select --mode prompt
-tux-select --mode image_and_prompt
+| Command | Description |
+| --- | --- |
+| `tux-select` / `tux-select start` | Start the background tray daemon (no-op if already running) |
+| `tux-select trigger` | Open the selection overlay (starts daemon automatically if needed) |
+| `tux-select settings` | Open the Settings window |
+| `tux-select autostart enable` | Enable XDG autostart on login |
+| `tux-select autostart disable` | Disable XDG autostart on login |
+| `tux-select doctor` | Print environment, XDG portal, `.desktop`, and OpenCode diagnostics |
+
+### Inside the Overlay
+
+- **Drag** a region → visual triage + floating chat widget
+- **Type** immediately → skip capture and ask a text question
+- **`Tab`** → accept the suggested follow-up prompt
+- **`Esc`** → cancel voice recording or dismiss the widget (and interrupt the active turn)
+- **Terminal icon** → hand off the conversation to OpenCode CLI or OpenCode Desktop
+
+---
+
+## ⌨️ Wayland Compositor Shortcuts (Sway / i3 / Hyprland)
+
+On desktops with `org.freedesktop.portal.GlobalShortcuts` (such as KDE Plasma 6 and recent GNOME/Hyprland setups), Tux Select registers its global shortcut automatically.
+
+If your compositor does not expose the GlobalShortcuts portal (e.g. **Sway**, **i3**, or minimal Wayland sessions), bind `tux-select trigger` in your compositor config:
+
+```text
+# Sway / i3 (~/.config/sway/config or ~/.config/i3/config)
+bindsym Mod1+Shift+space exec tux-select trigger
 ```
 
------
+```text
+# Hyprland (~/.config/hypr/hyprland.conf)
+bind = ALT SHIFT, SPACE, exec, tux-select trigger
+```
 
-## ⌨️ Recommended Global Shortcuts
+Run `tux-select doctor` at any time to see whether `GlobalShortcuts` is available in your session.
 
-Set these up in your desktop environment (e.g., KDE System Settings → Shortcuts → Custom Shortcuts) to use the tool instantly.
-
-**Target Command:**
-You no longer need full paths. Just use the global command:
-
-  * **Image Mode:** `tux-select --mode image`
-  * **Prompt Mode:** `tux-select --mode prompt`
-  * **Image + Prompt:** `tux-select --mode image_and_prompt`
-
-**Suggested Keys:**
-
-  - **Alt + Shift + A** → Image Mode
-  - **Alt + Shift + S** → Prompt Mode
-  - **Alt + Shift + D** → Image + Prompt Mode
-
------
-
-## 🗑️ Uninstallation
-
-To remove the application, virtual environment, and shortcuts, simply run the uninstall script from the source folder:
-
-  * **🇺🇸 English:** `./uninstall.sh`
-  * **🇹🇷 Türkçe:** `./uninstall-tr.sh`
-
------
+---
 
 ## 📁 Project Structure
 
-```
+```text
 tux-select/
-├── setup.sh           # English Installer
-├── setup-tr.sh        # Turkish Installer
-├── uninstall.sh       # English Uninstaller
-├── uninstall-tr.sh    # Turkish Uninstaller
-├── run_tux.sh         # Internal wrapper
-├── requirements.txt
-└── tux_select/        # Source Code
-    ├── main.py
-    ├── dialogs.py
-    ├── utils.py
-    ├── constants.py
-    ├── screen_capture.py
-    └── system_prompts.py
+├── apps/
+│   └── desktop/          # Electron main daemon, tray, preload, overlay controller & CLI
+├── packages/
+│   ├── core/             # Config store, OpenCode v2 bridge, i18n, voice & handoff
+│   ├── platform-linux/   # Env/portal detection, XDG desktop entries, IPC socket, capture, shape sync
+│   └── ui/               # React + Vite glassmorphic overlay, settings & onboarding UI
+├── package.json
+└── vitest.config.ts
 ```
 
------
+---
 
 ## 📄 License
 
-This project is licensed under the GPL License. See the [LICENSE](https://www.google.com/search?q=LICENSE) file for details.
+Licensed under the **GNU General Public License v3.0**. See [LICENSE](./LICENSE) for details.
 
------
+---
 
 ## 👤 Author
 
-**Bekir Efe Öztürk** GitHub: [@dethrandir23](https://github.com/dethrandir23)  
-Email: **efeoztrk23@proton.me**
+**Bekir Efe Öztürk**
+GitHub: [@dethrandir23](https://github.com/dethrandir23) · Email: `efeoztrk23@proton.me`

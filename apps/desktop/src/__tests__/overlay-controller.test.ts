@@ -1,0 +1,456 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import {
+  createDefaultConfig,
+  type AppConfig,
+  type ConfigPatch,
+  type DetectedOpenCodeInstall,
+  type MappedSessionUpdate,
+  type WidgetMessage,
+} from "@tux-select/core";
+import type { CaptureFrame, LogicalRect } from "@tux-select/platform-linux";
+import {
+  IPC_CHANNELS,
+  type OverlayInitPayload,
+  type SessionUiUpdate,
+  type TuxSelectBridge,
+} from "../ipc-contracts.js";
+import {
+  OverlayController,
+  type OverlayControllerDeps,
+  type OverlayWindowAdapter,
+} from "../overlay-controller.js";
+
+function createTestConfig(overrides: Partial<AppConfig> = {}): AppConfig {
+  const base = createDefaultConfig("/home/testuser");
+  return {
+    ...base,
+    ...overrides,
+    theme: { ...base.theme, ...overrides.theme },
+    capture: { ...base.capture, ...overrides.capture },
+    opencode: { ...base.opencode, ...overrides.opencode },
+    voice: { ...base.voice, ...overrides.voice },
+  };
+}
+
+function createFakeFrame(width = 1920, height = 1080): CaptureFrame {
+  return {
+    pngBuffer: Buffer.from("fake-full-png"),
+    width,
+    height,
+    scaleFactor: 1,
+  };
+}
+
+interface Harness {
+  controller: OverlayController;
+  config: AppConfig;
+  sentUpdates: SessionUiUpdate[];
+  openedPayloads: OverlayInitPayload[];
+  stateChanges: Array<{ lastSessionId: string | null }>;
+  bridge: {
+    startTriageSession: ReturnType<typeof vi.fn>;
+    startDirectSession: ReturnType<typeof vi.fn>;
+    sendFollowUp: ReturnType<typeof vi.fn>;
+    interrupt: ReturnType<typeof vi.fn>;
+    replyPermission: ReturnType<typeof vi.fn>;
+    getSessionMessages: ReturnType<typeof vi.fn>;
+    subscribeSession: ReturnType<typeof vi.fn>;
+  };
+  captureProvider: {
+    captureActiveMonitor: ReturnType<typeof vi.fn>;
+  };
+  handoff: {
+    detect: ReturnType<typeof vi.fn>;
+    resolvePlan: ReturnType<typeof vi.fn>;
+    launch: ReturnType<typeof vi.fn>;
+  };
+  windowAdapter: OverlayWindowAdapter & {
+    openMock: ReturnType<typeof vi.fn>;
+    closeMock: ReturnType<typeof vi.fn>;
+  };
+  emitSessionEvent: (update: MappedSessionUpdate) => void;
+  getUnsubscribeCount: () => number;
+}
+
+function createHarness(configOverrides: Partial<AppConfig> = {}): Harness {
+  let currentConfig = createTestConfig(configOverrides);
+  const sentUpdates: SessionUiUpdate[] = [];
+  const openedPayloads: OverlayInitPayload[] = [];
+  const stateChanges: Array<{ lastSessionId: string | null }> = [];
+  let isWindowOpen = false;
+  let subscriber: ((update: MappedSessionUpdate) => void) | null = null;
+  let unsubscribeCount = 0;
+
+  const bridge = {
+    startTriageSession: vi.fn(async () => ({ sessionId: "sess-triage-1" })),
+    startDirectSession: vi.fn(async () => ({ sessionId: "sess-direct-1" })),
+    sendFollowUp: vi.fn(async () => {}),
+    interrupt: vi.fn(async () => {}),
+    replyPermission: vi.fn(async () => {}),
+    getSessionMessages: vi.fn(
+      async (): Promise<WidgetMessage[]> => [
+        { id: "m1", role: "user", text: "Hello", createdAt: 100 },
+        { id: "m2", role: "assistant", text: "Hi there!", createdAt: 200 },
+      ],
+    ),
+    subscribeSession: vi.fn(
+      (_sessionId: string, onUpdate: (update: MappedSessionUpdate) => void) => {
+        subscriber = onUpdate;
+        return () => {
+          unsubscribeCount += 1;
+          if (subscriber === onUpdate) {
+            subscriber = null;
+          }
+        };
+      },
+    ),
+  };
+
+  const captureProvider = {
+    captureActiveMonitor: vi.fn(async () => createFakeFrame()),
+  };
+
+  const detectedInstall: DetectedOpenCodeInstall = {
+    cliPath: "/usr/bin/opencode",
+    desktopCommand: null,
+    terminalCommand: "/usr/bin/kitty",
+    needsChoice: false,
+  };
+
+  const handoff = {
+    detect: vi.fn(async () => detectedInstall),
+    resolvePlan: vi.fn(() => ({
+      target: "cli" as const,
+      command: "/usr/bin/kitty",
+      args: ["/usr/bin/opencode", "--session", "sess-triage-1"],
+      cwd: currentConfig.opencode.workspaceDir,
+    })),
+    launch: vi.fn(),
+  };
+
+  const openMock = vi.fn((payload: OverlayInitPayload) => {
+    isWindowOpen = true;
+    openedPayloads.push(payload);
+  });
+  const closeMock = vi.fn(() => {
+    isWindowOpen = false;
+  });
+
+  const windowAdapter: Harness["windowAdapter"] = {
+    openMock,
+    closeMock,
+    isOpen: () => isWindowOpen,
+    open: openMock,
+    sendInit: vi.fn((payload) => {
+      openedPayloads.push(payload);
+    }),
+    sendSessionUpdate: vi.fn((update) => {
+      sentUpdates.push(update);
+    }),
+    close: closeMock,
+    updateShape: vi.fn(),
+    beginDrag: vi.fn(),
+    endDrag: vi.fn(),
+    getWorkArea: () => ({ x: 0, y: 0, width: 1920, height: 1080 }),
+    getScaleFactor: () => 1,
+    getResolvedTheme: (mode) => (mode === "light" ? "light" : "dark"),
+    hideForCapture: vi.fn(),
+  };
+
+  const deps: OverlayControllerDeps = {
+    bridge,
+    configStore: {
+      load: vi.fn(async () => currentConfig),
+      save: vi.fn(async (patch: ConfigPatch) => {
+        currentConfig = {
+          ...currentConfig,
+          capture: {
+            ...currentConfig.capture,
+            ...(patch.capture ?? {}),
+          },
+        } as AppConfig;
+        return currentConfig;
+      }),
+    },
+    captureProvider,
+    cropRegion: vi.fn(() => Buffer.from("fake-cropped-png")),
+    handoff,
+    stt: {
+      hasApiKey: vi.fn(async () => true),
+      getApiKey: vi.fn(async () => "sk-test"),
+      transcribe: vi.fn(async () => ({ text: "spoken question" })),
+    },
+    window: windowAdapter,
+    onStateChange: (state) => stateChanges.push(state),
+    onOpenSettings: vi.fn(),
+    copyText: vi.fn(),
+  };
+
+  const controller = new OverlayController(deps);
+
+  return {
+    controller,
+    config: currentConfig,
+    sentUpdates,
+    openedPayloads,
+    stateChanges,
+    bridge,
+    captureProvider,
+    handoff,
+    windowAdapter,
+    emitSessionEvent: (update) => {
+      subscriber?.(update);
+    },
+    getUnsubscribeCount: () => unsubscribeCount,
+  };
+}
+
+describe("OverlayController", () => {
+  it("re-triggering while open interrupts active session before starting fresh selection", async () => {
+    const h = createHarness();
+
+    await h.controller.trigger();
+    const rect: LogicalRect = { x: 100, y: 120, width: 320, height: 240 };
+    await h.controller.regionSelected(rect);
+
+    expect(h.bridge.startTriageSession).toHaveBeenCalledTimes(1);
+    expect(h.controller.getActiveSessionId()).toBe("sess-triage-1");
+
+    // Re-trigger while overlay + active session are open
+    await h.controller.trigger();
+
+    expect(h.bridge.interrupt).toHaveBeenCalledWith("sess-triage-1");
+    expect(h.getUnsubscribeCount()).toBe(1);
+    expect(h.windowAdapter.closeMock).toHaveBeenCalledTimes(1);
+    expect(h.captureProvider.captureActiveMonitor).toHaveBeenCalledTimes(2);
+    expect(h.openedPayloads).toHaveLength(2);
+    expect(h.openedPayloads[1]?.mode).toBe("select");
+    expect(h.controller.getActiveSessionId()).toBeNull();
+  });
+
+  it("dismissing interrupts active turn, closes window, and remembers lastSessionId", async () => {
+    const h = createHarness();
+
+    await h.controller.trigger();
+    await h.controller.regionSelected({ x: 10, y: 20, width: 200, height: 150 });
+
+    expect(h.controller.getActiveSessionId()).toBe("sess-triage-1");
+
+    h.controller.dismiss();
+
+    expect(h.bridge.interrupt).toHaveBeenCalledWith("sess-triage-1");
+    expect(h.windowAdapter.closeMock).toHaveBeenCalledTimes(1);
+    expect(h.windowAdapter.isOpen()).toBe(false);
+    expect(h.controller.getActiveSessionId()).toBeNull();
+    expect(h.controller.getLastSessionId()).toBe("sess-triage-1");
+    expect(h.stateChanges.at(-1)).toEqual({ lastSessionId: "sess-triage-1" });
+  });
+
+  it("parses triage JSON into triage_result without leaking raw JSON into text_delta", async () => {
+    const h = createHarness();
+
+    await h.controller.trigger();
+    await h.controller.regionSelected({ x: 20, y: 30, width: 240, height: 180 });
+
+    h.emitSessionEvent({
+      type: "activity",
+      activity: { phase: "streaming" },
+    });
+    h.emitSessionEvent({
+      type: "text_delta",
+      delta: '{"summary":"TypeScript error in main.ts","suggestion":"Explain the TS error"}',
+      messageId: "msg-1",
+      ordinal: 0,
+    });
+    h.emitSessionEvent({
+      type: "text_ended",
+      text: '{"summary":"TypeScript error in main.ts","suggestion":"Explain the TS error"}',
+      messageId: "msg-1",
+      ordinal: 0,
+    });
+
+    expect(h.sentUpdates.some((u) => u.type === "text_delta")).toBe(false);
+    expect(h.sentUpdates.some((u) => u.type === "text_ended")).toBe(false);
+    expect(h.sentUpdates).toContainEqual({
+      type: "triage_result",
+      triage: {
+        summary: "TypeScript error in main.ts",
+        suggestion: "Explain the TS error",
+      },
+    });
+
+    // Subsequent follow-up streams normal text_delta / text_ended to UI
+    await h.controller.sendMessage("Fix it");
+    expect(h.bridge.sendFollowUp).toHaveBeenCalledWith("sess-triage-1", "Fix it");
+
+    h.emitSessionEvent({
+      type: "text_delta",
+      delta: "Here is the fix",
+      messageId: "msg-2",
+      ordinal: 0,
+    });
+    expect(h.sentUpdates).toContainEqual({
+      type: "text_delta",
+      delta: "Here is the fix",
+      messageId: "msg-2",
+      ordinal: 0,
+    });
+  });
+
+  it("defers triage for autoListenAfterSelection + configured STT and falls back to triage on cancel", async () => {
+    const h = createHarness({
+      voice: {
+        enabled: true,
+        autoListenAfterSelection: true,
+        baseUrl: "https://api.openai.com/v1",
+        model: "whisper-1",
+      },
+    });
+
+    await h.controller.trigger();
+    await h.controller.regionSelected({ x: 40, y: 50, width: 300, height: 220 });
+
+    expect(h.bridge.startTriageSession).not.toHaveBeenCalled();
+    expect(h.sentUpdates).toContainEqual({ type: "auto_listen", active: true });
+    expect(h.sentUpdates).toContainEqual({
+      type: "activity",
+      activity: { phase: "idle" },
+    });
+
+    // Cancel / silent voice falls back to triage
+    await h.controller.cancelAutoListen();
+
+    expect(h.sentUpdates).toContainEqual({ type: "auto_listen", active: false });
+    expect(h.bridge.startTriageSession).toHaveBeenCalledTimes(1);
+    expect(h.controller.getActiveSessionId()).toBe("sess-triage-1");
+  });
+
+  it("submits spoken voice message directly with cropped PNG when auto-listen succeeds", async () => {
+    const h = createHarness({
+      voice: {
+        enabled: true,
+        autoListenAfterSelection: true,
+        baseUrl: "https://api.openai.com/v1",
+        model: "whisper-1",
+      },
+    });
+
+    await h.controller.trigger();
+    await h.controller.regionSelected({ x: 40, y: 50, width: 300, height: 220 });
+
+    expect(h.bridge.startTriageSession).not.toHaveBeenCalled();
+
+    await h.controller.sendMessage("What is this error?");
+
+    expect(h.bridge.startTriageSession).not.toHaveBeenCalled();
+    expect(h.bridge.startDirectSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: "What is this error?",
+        pngBase64: Buffer.from("fake-cropped-png").toString("base64"),
+      }),
+    );
+    expect(h.controller.getActiveSessionId()).toBe("sess-direct-1");
+  });
+
+  it("handoff invokes launchHandoff with active sessionId and immediately dismisses widget", async () => {
+    const h = createHarness();
+
+    await h.controller.trigger();
+    await h.controller.regionSelected({ x: 10, y: 20, width: 200, height: 150 });
+
+    await h.controller.handoffToOpenCode();
+
+    expect(h.handoff.detect).toHaveBeenCalledTimes(1);
+    expect(h.handoff.resolvePlan).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: "sess-triage-1",
+      }),
+    );
+    expect(h.handoff.launch).toHaveBeenCalledTimes(1);
+    expect(h.windowAdapter.closeMock).toHaveBeenCalledTimes(1);
+    expect(h.windowAdapter.isOpen()).toBe(false);
+    expect(h.bridge.interrupt).not.toHaveBeenCalled();
+    expect(h.controller.getLastSessionId()).toBe("sess-triage-1");
+  });
+
+  it("reopenLastSession loads messages and opens overlay in widget mode", async () => {
+    const h = createHarness();
+
+    await h.controller.trigger();
+    await h.controller.regionSelected({ x: 10, y: 20, width: 200, height: 150 });
+    h.controller.dismiss();
+
+    await h.controller.reopenLastSession();
+
+    expect(h.bridge.getSessionMessages).toHaveBeenCalledWith("sess-triage-1");
+    expect(h.openedPayloads.at(-1)).toMatchObject({
+      mode: "widget",
+      messages: [
+        { id: "m1", role: "user", text: "Hello", createdAt: 100 },
+        { id: "m2", role: "assistant", text: "Hi there!", createdAt: 200 },
+      ],
+    });
+    expect(h.controller.getActiveSessionId()).toBe("sess-triage-1");
+  });
+
+  it("keeps preload.cts channels and TuxSelectBridge methods aligned with ipc-contracts and packages/ui/src/bridge.ts", () => {
+    const preloadSrc = readFileSync(
+      path.resolve(import.meta.dirname, "../preload.cts"),
+      "utf8",
+    );
+    const uiBridgeSrc = readFileSync(
+      path.resolve(
+        import.meta.dirname,
+        "../../../../packages/ui/src/bridge.ts",
+      ),
+      "utf8",
+    );
+
+    for (const channel of Object.values(IPC_CHANNELS)) {
+      expect(preloadSrc).toContain(`"${channel}"`);
+    }
+
+    const methodMatches = Array.from(
+      uiBridgeSrc.matchAll(/^\s{2}([a-zA-Z0-9_]+)\(/gm),
+    ).map((m) => m[1]!);
+    expect(methodMatches.length).toBeGreaterThan(20);
+
+    const bridgeKeyCheck: Record<keyof TuxSelectBridge, true> = {
+      getInitialPayload: true,
+      onOverlayInit: true,
+      regionSelected: true,
+      typeToSkip: true,
+      updateShape: true,
+      beginDrag: true,
+      endDrag: true,
+      dismiss: true,
+      openSettings: true,
+      onSessionUpdate: true,
+      sendMessage: true,
+      replyPermission: true,
+      handoffToOpenCode: true,
+      copyText: true,
+      transcribeAudio: true,
+      cancelAutoListen: true,
+      getConfig: true,
+      updateConfig: true,
+      hasSttApiKey: true,
+      setSttApiKey: true,
+      getOpenCodeStatus: true,
+      listModels: true,
+      listAgents: true,
+      getDetectedInstall: true,
+      getLinuxEnv: true,
+      testSttConnection: true,
+      completeOnboarding: true,
+      requestWaylandCapturePermission: true,
+    };
+
+    for (const method of methodMatches) {
+      expect(bridgeKeyCheck).toHaveProperty(method);
+      expect(preloadSrc).toContain(`${method}:`);
+    }
+  });
+});

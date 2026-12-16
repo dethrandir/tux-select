@@ -1,0 +1,765 @@
+import path from "node:path";
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  desktopCapturer,
+  globalShortcut,
+  ipcMain,
+  nativeImage,
+  nativeTheme,
+  screen,
+  safeStorage,
+} from "electron";
+import {
+  type AppConfig,
+  type ConfigPatch,
+  ConfigStore,
+  detectOpenCodeInstall,
+  launchHandoff,
+  OpenAiCompatibleSttProvider,
+  OpenCodeBridge,
+  resolveHandoffPlan,
+} from "@tux-select/core";
+import {
+  type CaptureFrame,
+  CaptureError,
+  createIpcSocketServer,
+  createScreenCaptureProvider,
+  cropLogicalRegion,
+  detectLinuxEnvironment,
+  ensureDesktopEntry,
+  getSocketPath,
+  type IpcSocketServer,
+  type LogicalPoint,
+  type LogicalRect,
+  parsePngDimensions,
+  setAutostart,
+  ShapeSyncController,
+} from "@tux-select/platform-linux";
+import {
+  IPC_CHANNELS,
+  type OpenCodeAgentOption,
+  type OpenCodeModelOption,
+  type OverlayInitPayload,
+  type SessionUiUpdate,
+} from "./ipc-contracts.js";
+import {
+  OverlayController,
+  type OverlayWindowAdapter,
+} from "./overlay-controller.js";
+import { createSecretStore } from "./secret-store.js";
+import { createShortcutManager, type ShortcutManager } from "./shortcuts.js";
+import { createTrayController, type TrayController } from "./tray.js";
+
+const DESKTOP_ROOT = path.resolve(import.meta.dirname, "..");
+const PRELOAD_PATH = path.join(import.meta.dirname, "preload.cjs");
+const TRAY_ICON_PATH = path.join(DESKTOP_ROOT, "assets", "tray-icon.png");
+const APP_ICON_PATH = path.join(DESKTOP_ROOT, "assets", "icon.png");
+const CLI_BIN_PATH = path.join(DESKTOP_ROOT, "bin", "tux-select.mjs");
+const UI_INDEX_PATH = path.resolve(
+  DESKTOP_ROOT,
+  "../../packages/ui/dist/index.html",
+);
+
+// Wayland & desktop portal integration flags MUST be set before app.whenReady().
+if (typeof app.setDesktopName === "function") {
+  app.setDesktopName("dev.dethrandir.TuxSelect.desktop");
+}
+app.commandLine.appendSwitch("ozone-platform-hint", "auto");
+app.commandLine.appendSwitch("enable-features", "GlobalShortcutsPortal");
+
+function cropPngWithNativeImage(
+  pngBuffer: Buffer,
+  physicalRect: LogicalRect,
+): Buffer {
+  const image = nativeImage.createFromBuffer(pngBuffer, { scaleFactor: 1 });
+  return image.crop(physicalRect).toPNG();
+}
+
+function approxEqual(a: number, b: number, tolerance = 2): boolean {
+  return Math.abs(a - b) <= tolerance;
+}
+
+function alignFrameToWorkArea(
+  frame: CaptureFrame,
+  activeDisplay: Electron.Display,
+  allDisplays: Electron.Display[],
+): CaptureFrame {
+  const { workArea, bounds } = activeDisplay;
+  const targetW = Math.round(workArea.width * frame.scaleFactor);
+  const targetH = Math.round(workArea.height * frame.scaleFactor);
+
+  if (approxEqual(frame.width, targetW) && approxEqual(frame.height, targetH)) {
+    return frame;
+  }
+
+  let cropOrigin: LogicalRect | null = null;
+  const boundsW = Math.round(bounds.width * frame.scaleFactor);
+  const boundsH = Math.round(bounds.height * frame.scaleFactor);
+
+  if (approxEqual(frame.width, boundsW) && approxEqual(frame.height, boundsH)) {
+    cropOrigin = {
+      x: workArea.x - bounds.x,
+      y: workArea.y - bounds.y,
+      width: workArea.width,
+      height: workArea.height,
+    };
+  } else if (allDisplays.length > 0) {
+    const minX = Math.min(...allDisplays.map((d) => d.bounds.x));
+    const minY = Math.min(...allDisplays.map((d) => d.bounds.y));
+    const relX = workArea.x - minX;
+    const relY = workArea.y - minY;
+    if (
+      relX >= 0 &&
+      relY >= 0 &&
+      Math.round((relX + workArea.width) * frame.scaleFactor) <= frame.width + 2 &&
+      Math.round((relY + workArea.height) * frame.scaleFactor) <= frame.height + 2
+    ) {
+      cropOrigin = {
+        x: relX,
+        y: relY,
+        width: workArea.width,
+        height: workArea.height,
+      };
+    }
+  }
+
+  if (!cropOrigin) {
+    return frame;
+  }
+
+  const cropped = cropLogicalRegion(frame, cropOrigin, cropPngWithNativeImage);
+  const dims = parsePngDimensions(cropped.pngBuffer);
+  return {
+    pngBuffer: cropped.pngBuffer,
+    width: dims.width,
+    height: dims.height,
+    scaleFactor: frame.scaleFactor,
+    ...(frame.newRestoreToken ? { newRestoreToken: frame.newRestoreToken } : {}),
+  };
+}
+
+function getActiveDisplay(): Electron.Display {
+  try {
+    const cursor = screen.getCursorScreenPoint();
+    return screen.getDisplayNearestPoint(cursor);
+  } catch {
+    return screen.getPrimaryDisplay();
+  }
+}
+
+async function testSttEndpoint(
+  baseUrl: string,
+  apiKey: string | null,
+): Promise<{ ok: boolean; error?: string }> {
+  const normalized = baseUrl.trim().replace(/\/+$/, "");
+  if (!normalized) {
+    return { ok: false, error: "STT endpoint URL is not configured." };
+  }
+
+  const headers: Record<string, string> = {};
+  if (apiKey?.trim()) {
+    headers.Authorization = `Bearer ${apiKey.trim()}`;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+
+  try {
+    const response = await fetch(`${normalized}/models`, {
+      method: "GET",
+      headers,
+      signal: controller.signal,
+    });
+
+    if (response.ok) {
+      return { ok: true };
+    }
+    if (response.status === 401 || response.status === 403) {
+      return {
+        ok: false,
+        error: `Authentication failed (HTTP ${response.status})`,
+      };
+    }
+    if (response.status === 404 || response.status === 405) {
+      const probe = await fetch(`${normalized}/audio/transcriptions`, {
+        method: "OPTIONS",
+        headers,
+        signal: controller.signal,
+      }).catch(() => null);
+      if (probe && probe.status < 500 && probe.status !== 401 && probe.status !== 403) {
+        return { ok: true };
+      }
+    }
+    return {
+      ok: false,
+      error: `STT endpoint returned HTTP ${response.status}`,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function startDaemon(): Promise<void> {
+  const argv = process.argv;
+  const triggerOnReady = argv.includes("--trigger-on-ready");
+  const openSettingsOnReady = argv.includes("--open-settings");
+
+  const configStore = new ConfigStore();
+  const secretStore = createSecretStore({ safeStorage });
+  const openCodeBridge = new OpenCodeBridge();
+  const environment = await detectLinuxEnvironment();
+
+  await ensureDesktopEntry(CLI_BIN_PATH).catch((err) => {
+    console.warn("[tux-select] Failed to write .desktop entry:", err);
+  });
+
+  const initialConfig = await configStore.load();
+
+  let overlayWin: BrowserWindow | null = null;
+  let settingsWin: BrowserWindow | null = null;
+  let onboardingWin: BrowserWindow | null = null;
+  let shapeSync: ShapeSyncController | null = null;
+  let currentOverlayDisplay: Electron.Display | null = null;
+  let trayController: TrayController | null = null;
+  let shortcutManager: ShortcutManager | null = null;
+  let ipcServer: IpcSocketServer | null = null;
+
+  const baseCaptureProvider = createScreenCaptureProvider({
+    environment,
+    electronCapture: async ({ scaleFactor }) => {
+      const display = currentOverlayDisplay ?? getActiveDisplay();
+      const width = Math.max(1, Math.round(display.bounds.width * scaleFactor));
+      const height = Math.max(1, Math.round(display.bounds.height * scaleFactor));
+      const sources = await desktopCapturer.getSources({
+        types: ["screen"],
+        thumbnailSize: { width, height },
+      });
+      const matched =
+        sources.find((s) => s.display_id === String(display.id)) ?? sources[0];
+      if (!matched) {
+        throw new CaptureError(
+          "failed",
+          "Electron desktopCapturer returned no screen source",
+        );
+      }
+      const pngBuffer = matched.thumbnail.toPNG();
+      const dims = parsePngDimensions(pngBuffer);
+      return { pngBuffer, width: dims.width, height: dims.height };
+    },
+    onClearRestoreToken: async () => {
+      await configStore.save({ capture: { restoreToken: null } });
+    },
+  });
+
+  const captureProvider = {
+    async captureActiveMonitor(opts: {
+      scaleFactor: number;
+      restoreToken?: string;
+    }): Promise<CaptureFrame> {
+      const display = currentOverlayDisplay ?? getActiveDisplay();
+      const raw = await baseCaptureProvider.captureActiveMonitor(opts);
+      return alignFrameToWorkArea(raw, display, screen.getAllDisplays());
+    },
+  };
+
+  const openSettingsWindow = () => {
+    if (settingsWin && !settingsWin.isDestroyed()) {
+      settingsWin.focus();
+      return;
+    }
+
+    const win = new BrowserWindow({
+      width: 560,
+      height: 540,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      skipTaskbar: false,
+      icon: APP_ICON_PATH,
+      webPreferences: {
+        preload: PRELOAD_PATH,
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+      },
+    });
+    settingsWin = win;
+    win.on("closed", () => {
+      if (settingsWin === win) {
+        settingsWin = null;
+      }
+    });
+    void win.loadFile(UI_INDEX_PATH, { query: { view: "settings" } });
+  };
+
+  const openOnboardingWindow = () => {
+    if (onboardingWin && !onboardingWin.isDestroyed()) {
+      onboardingWin.focus();
+      return;
+    }
+
+    const win = new BrowserWindow({
+      width: 520,
+      height: 430,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      skipTaskbar: false,
+      icon: APP_ICON_PATH,
+      webPreferences: {
+        preload: PRELOAD_PATH,
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+      },
+    });
+    onboardingWin = win;
+    win.on("closed", () => {
+      if (onboardingWin === win) {
+        onboardingWin = null;
+      }
+    });
+    void win.loadFile(UI_INDEX_PATH, { query: { view: "onboarding" } });
+  };
+
+  const windowAdapter: OverlayWindowAdapter = {
+    isOpen: () => Boolean(overlayWin && !overlayWin.isDestroyed()),
+
+    async open(payload: OverlayInitPayload): Promise<void> {
+      const display = currentOverlayDisplay ?? getActiveDisplay();
+      currentOverlayDisplay = display;
+      const { workArea } = display;
+
+      if (overlayWin && !overlayWin.isDestroyed()) {
+        if (payload.mode === "select") {
+          shapeSync?.resetFullSurface();
+        }
+        overlayWin.show();
+        overlayWin.focus();
+        overlayWin.webContents.send(IPC_CHANNELS.overlayInit, payload);
+        return;
+      }
+
+      const win = new BrowserWindow({
+        x: workArea.x,
+        y: workArea.y,
+        width: workArea.width,
+        height: workArea.height,
+        frame: false,
+        transparent: true,
+        alwaysOnTop: true,
+        skipTaskbar: true,
+        hasShadow: false,
+        resizable: false,
+        movable: false,
+        focusable: true,
+        show: false,
+        icon: APP_ICON_PATH,
+        webPreferences: {
+          preload: PRELOAD_PATH,
+          contextIsolation: true,
+          sandbox: true,
+          nodeIntegration: false,
+        },
+      });
+
+      win.setAlwaysOnTop(true, "screen-saver");
+      if (typeof win.setVisibleOnAllWorkspaces === "function") {
+        win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+      }
+
+      overlayWin = win;
+      shapeSync = new ShapeSyncController({
+        setShape: (rects) => {
+          if (!win.isDestroyed()) {
+            win.setShape(rects);
+          }
+        },
+      });
+
+      win.on("closed", () => {
+        if (overlayWin === win) {
+          overlayWin = null;
+          shapeSync = null;
+          currentOverlayDisplay = null;
+        }
+      });
+
+      await new Promise<void>((resolve) => {
+        win.webContents.once("did-finish-load", () => {
+          if (!win.isDestroyed()) {
+            if (payload.mode === "select") {
+              shapeSync?.resetFullSurface();
+            }
+            win.show();
+            win.focus();
+          }
+          resolve();
+        });
+        void win.loadFile(UI_INDEX_PATH);
+      });
+    },
+
+    sendInit(payload: OverlayInitPayload): void {
+      if (overlayWin && !overlayWin.isDestroyed()) {
+        overlayWin.webContents.send(IPC_CHANNELS.overlayInit, payload);
+      }
+    },
+
+    sendSessionUpdate(update: SessionUiUpdate): void {
+      if (overlayWin && !overlayWin.isDestroyed()) {
+        overlayWin.webContents.send(IPC_CHANNELS.sessionUpdate, update);
+      }
+    },
+
+    close(): void {
+      const win = overlayWin;
+      overlayWin = null;
+      shapeSync = null;
+      currentOverlayDisplay = null;
+      if (win && !win.isDestroyed()) {
+        win.destroy();
+      }
+    },
+
+    updateShape(rect: LogicalRect): void {
+      shapeSync?.applyWidgetRect(rect);
+    },
+
+    beginDrag(): void {
+      shapeSync?.beginDrag();
+    },
+
+    endDrag(rect: LogicalRect): void {
+      shapeSync?.endDrag(rect);
+    },
+
+    getWorkArea(): LogicalRect {
+      const display = currentOverlayDisplay ?? getActiveDisplay();
+      currentOverlayDisplay = display;
+      return {
+        x: 0,
+        y: 0,
+        width: display.workArea.width,
+        height: display.workArea.height,
+      };
+    },
+
+    getScaleFactor(): number {
+      const display = currentOverlayDisplay ?? getActiveDisplay();
+      return display.scaleFactor || 1;
+    },
+
+    getResolvedTheme(mode: "system" | "dark" | "light"): "dark" | "light" {
+      if (mode === "light" || mode === "dark") {
+        return mode;
+      }
+      return nativeTheme.shouldUseDarkColors ? "dark" : "light";
+    },
+
+    async hideForCapture(): Promise<void> {
+      if (overlayWin && !overlayWin.isDestroyed()) {
+        overlayWin.hide();
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      }
+    },
+  };
+
+  const overlayController = new OverlayController({
+    bridge: openCodeBridge,
+    configStore,
+    captureProvider,
+    cropRegion: (frame, rect) =>
+      cropLogicalRegion(frame, rect, cropPngWithNativeImage).pngBuffer,
+    handoff: {
+      detect: () => detectOpenCodeInstall(),
+      resolvePlan: resolveHandoffPlan,
+      launch: launchHandoff,
+    },
+    stt: {
+      hasApiKey: () => secretStore.hasSttApiKey(),
+      getApiKey: () => secretStore.getSttApiKey(),
+      transcribe: async (opts) => {
+        const provider = OpenAiCompatibleSttProvider({
+          baseUrl: opts.baseUrl,
+          model: opts.model,
+          apiKey: opts.apiKey,
+        });
+        const result = await provider.transcribe(opts.audio, {
+          mimeType: opts.mimeType,
+          language: opts.language,
+        });
+        return { text: result.text };
+      },
+    },
+    window: windowAdapter,
+    onStateChange: ({ lastSessionId }) => {
+      trayController?.update({ lastSessionId });
+    },
+    onOpenSettings: openSettingsWindow,
+    copyText: (text) => {
+      clipboard.writeText(text);
+    },
+  });
+
+  // Register IPC handlers
+  ipcMain.handle(IPC_CHANNELS.overlayGetInitialPayload, () =>
+    overlayController.getInitialPayload(),
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.overlayRegionSelected,
+    (_event, rect: LogicalRect) => overlayController.regionSelected(rect),
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.overlayTypeToSkip,
+    (_event, initialText: string, cursor?: LogicalPoint) =>
+      overlayController.typeToSkip(initialText, cursor),
+  );
+  ipcMain.on(IPC_CHANNELS.overlayUpdateShape, (_event, rect: LogicalRect) => {
+    overlayController.updateShape(rect);
+  });
+  ipcMain.on(IPC_CHANNELS.overlayBeginDrag, () => {
+    overlayController.beginDrag();
+  });
+  ipcMain.on(IPC_CHANNELS.overlayEndDrag, (_event, rect: LogicalRect) => {
+    overlayController.endDrag(rect);
+  });
+  ipcMain.on(IPC_CHANNELS.overlayDismiss, (event) => {
+    if (
+      settingsWin &&
+      !settingsWin.isDestroyed() &&
+      event.sender.id === settingsWin.webContents.id
+    ) {
+      settingsWin.close();
+      return;
+    }
+    if (
+      onboardingWin &&
+      !onboardingWin.isDestroyed() &&
+      event.sender.id === onboardingWin.webContents.id
+    ) {
+      onboardingWin.close();
+      return;
+    }
+    overlayController.dismiss();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.appOpenSettings, () => {
+    openSettingsWindow();
+  });
+  ipcMain.handle(IPC_CHANNELS.appCopyText, (_event, text: string) => {
+    overlayController.copyText(text);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.sessionSendMessage, (_event, text: string) =>
+    overlayController.sendMessage(text),
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.sessionReplyPermission,
+    (_event, permissionId: string, decision: "allow" | "deny") =>
+      overlayController.replyPermission(permissionId, decision),
+  );
+  ipcMain.handle(IPC_CHANNELS.sessionHandoff, () =>
+    overlayController.handoffToOpenCode(),
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.voiceTranscribe,
+    (_event, audioBytes: Uint8Array, mimeType: string) =>
+      overlayController.transcribeAudio(audioBytes, mimeType),
+  );
+  ipcMain.handle(IPC_CHANNELS.voiceCancelAutoListen, () =>
+    overlayController.cancelAutoListen(),
+  );
+
+  ipcMain.handle(IPC_CHANNELS.configGet, () => configStore.load());
+  ipcMain.handle(
+    IPC_CHANNELS.configUpdate,
+    async (_event, patch: ConfigPatch): Promise<AppConfig> => {
+      const updated = await configStore.save(patch);
+      if (patch.autostart !== undefined) {
+        await setAutostart(updated.autostart, CLI_BIN_PATH).catch((err) => {
+          console.warn("[tux-select] Failed to update autostart:", err);
+        });
+      }
+      if (patch.shortcut !== undefined) {
+        shortcutManager?.register(updated.shortcut);
+      }
+      if (patch.language !== undefined) {
+        trayController?.update({ language: updated.language });
+      }
+      return updated;
+    },
+  );
+
+  ipcMain.handle(IPC_CHANNELS.voiceHasApiKey, () =>
+    secretStore.hasSttApiKey(),
+  );
+  ipcMain.handle(IPC_CHANNELS.voiceSetApiKey, (_event, key: string | null) =>
+    secretStore.setSttApiKey(key),
+  );
+  ipcMain.handle(IPC_CHANNELS.voiceTestStt, async () => {
+    const cfg = await configStore.load();
+    const apiKey = await secretStore.getSttApiKey();
+    return testSttEndpoint(cfg.voice.baseUrl, apiKey);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.opencodeStatus, () =>
+    openCodeBridge.ensureConnected(),
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.opencodeListModels,
+    async (): Promise<OpenCodeModelOption[]> => {
+      const cfg = await configStore.load();
+      const models = await openCodeBridge.listModels(cfg.opencode.workspaceDir);
+      return models.map((m) => ({
+        id: m.id,
+        modelID: m.modelID,
+        providerID: m.providerID,
+        name: m.name,
+        enabled: m.enabled,
+        variants: m.variants,
+      }));
+    },
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.opencodeListAgents,
+    async (): Promise<OpenCodeAgentOption[]> => {
+      const cfg = await configStore.load();
+      const agents = await openCodeBridge.listAgents(cfg.opencode.workspaceDir);
+      return agents.map((a) => ({
+        id: a.id,
+        name: a.name,
+        description: a.description,
+        mode: a.mode,
+        hidden: a.hidden,
+      }));
+    },
+  );
+  ipcMain.handle(IPC_CHANNELS.opencodeDetectedInstall, () =>
+    detectOpenCodeInstall(),
+  );
+  ipcMain.handle(IPC_CHANNELS.envLinux, () => environment);
+  ipcMain.handle(IPC_CHANNELS.onboardingComplete, async () => {
+    await configStore.save({ onboardingCompleted: true });
+  });
+  ipcMain.handle(IPC_CHANNELS.captureRequestWaylandPermission, async () => {
+    try {
+      const cfg = await configStore.load();
+      const display = getActiveDisplay();
+      const frame = await captureProvider.captureActiveMonitor({
+        scaleFactor: display.scaleFactor || 1,
+        restoreToken: cfg.capture.restoreToken,
+      });
+      if (
+        frame.newRestoreToken &&
+        frame.newRestoreToken !== cfg.capture.restoreToken
+      ) {
+        await configStore.save({
+          capture: { restoreToken: frame.newRestoreToken },
+        });
+      }
+      return { ok: true };
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  });
+
+  // Tray & Shortcuts & IPC Socket
+  trayController = createTrayController({
+    iconPath: TRAY_ICON_PATH,
+    initialState: {
+      language: initialConfig.language,
+      lastSessionId: overlayController.getLastSessionId(),
+    },
+    onSelectAsk: () => {
+      void overlayController.trigger().catch((err) => {
+        console.error("[tux-select] trigger failed:", err);
+      });
+    },
+    onReopenLast: () => {
+      void overlayController.reopenLastSession().catch((err) => {
+        console.error("[tux-select] reopenLastSession failed:", err);
+      });
+    },
+    onOpenLastInOpenCode: () => {
+      void overlayController.openLastInOpenCode().catch((err) => {
+        console.error("[tux-select] openLastInOpenCode failed:", err);
+      });
+    },
+    onOpenSettings: () => {
+      openSettingsWindow();
+    },
+    onQuit: () => {
+      app.quit();
+    },
+  });
+
+  shortcutManager = createShortcutManager({
+    globalShortcut,
+    environment,
+    onTrigger: () => {
+      void overlayController.trigger();
+    },
+  });
+  shortcutManager.register(initialConfig.shortcut);
+
+  ipcServer = await createIpcSocketServer(getSocketPath(), (cmd) => {
+    if (cmd === "trigger") {
+      void overlayController.trigger();
+    } else if (cmd === "settings") {
+      openSettingsWindow();
+    }
+  });
+
+  app.on("second-instance", (_event, secondArgv) => {
+    if (secondArgv.includes("--trigger-on-ready")) {
+      void overlayController.trigger();
+    } else if (secondArgv.includes("--open-settings")) {
+      openSettingsWindow();
+    }
+  });
+
+  const cleanup = async () => {
+    shortcutManager?.unregisterAll();
+    trayController?.destroy();
+    await ipcServer?.close().catch(() => {});
+  };
+
+  app.on("before-quit", () => {
+    void cleanup();
+  });
+
+  if (triggerOnReady) {
+    void overlayController.trigger();
+  } else if (openSettingsOnReady) {
+    openSettingsWindow();
+  } else if (!initialConfig.onboardingCompleted) {
+    openOnboardingWindow();
+  }
+}
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  // Keep daemon running in the system tray when overlay/settings windows close.
+  app.on("window-all-closed", () => {});
+
+  void app.whenReady().then(() => {
+    void startDaemon().catch((error) => {
+      console.error("[tux-select] Fatal startup error:", error);
+      app.exit(1);
+    });
+  });
+}

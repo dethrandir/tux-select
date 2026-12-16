@@ -1,156 +1,134 @@
 # Tux Select
 
-Linux için geliştirilmiş; kod parçacıklarından terminal hatalarına, resimlerden metinlere kadar ekrandaki her şeyi analiz edip açıklayan hafif bir yapay zeka aracıdır.
-Ekran görüntüsü almanızı, isteğe bağlı bir soru (prompt) eklemenizi ve Google Gemini kullanarak saniyeler içinde yanıt almanızı sağlar.
+**OpenCode** ile güçlendirilmiş hafif bir Linux masaüstü yapay zeka katmanı — ekranınızın herhangi bir bölgesini seçin veya doğrudan yazmaya başlayın; kodları, terminal hatalarını, logları ve arayüzleri cam efektli yüzen bir asistanda analiz edin.
 
-Geliştirici: **Bekir Efe Öztürk** GitHub: **@dethrandir23** E-posta: **efeoztrk23@proton.me**
+Geliştirici: **Bekir Efe Öztürk** · GitHub: [@dethrandir23](https://github.com/dethrandir23) · E-posta: `efeoztrk23@proton.me`
 
 ---
 
 ## ✨ Özellikler
 
--   🔍 **Görüntü Modu:** Ekranınızı otomatik olarak yakalar ve yapay zekaya gönderir.
--   💬 **Prompt Modu:** Sadece metin modu — sorunuzu yazın ve cevap alın.
--   🖼️💬 **Görüntü + Prompt Modu:** Ekran görüntüsü ile metin sorusunu birleştirerek daha bağlamlı cevaplar verir.
--   🧼 **Otomatik Temizlik:** Geçici ekran görüntüsü dosyalarını iş bittikten sonra temizler.
--   ⚡ **Hızlı ve Global:** Global sistem kısayolları ile çalışır ve terminalde her yerden çağrılabilir.
--   🛠️ **Yerel Entegrasyon:** KDE dostudur (`spectacle` ve `kdialog` kullanır, `zenity` desteği de vardır).
--   📦 **Kolay Kurulum:** Otomatik kurulum ve kaldırma scriptleri ile gelir.
+- **Tek Kısayol Akışı (`Alt+Shift+Space`):** Tek bir global kısayol ile tüm iş akışı:
+  - **Sürükleyerek seç:** Ekranı anlık dondurarak net bölge seçimi yapar, ardından tek `Tab` tuşuyla kabul edilebilen hayalet önerili hızlı bir görsel ön analiz (triage) çalıştırır.
+  - **Yazarak geç:** Kısayoldan hemen sonra yazmaya başlayarak ekran seçimini atlayıp doğrudan metin sorusu sorun.
+- **Canlı OpenCode Ajanı ve İzinler:** Yanıtları canlı aktarır, düşünme/araç/yetenek durumunu gösterir ve araç izinlerini kart içinden onaylamanıza veya reddetmenize olanak tanır.
+- **Tek Tıkla OpenCode Devri (Handoff):** Aktif oturumu tam çalışma alanı desteğiyle **OpenCode CLI** (terminalinizde) veya **OpenCode Desktop** uygulamasına devredin.
+- **İsteğe Bağlı Sesli Giriş:** OpenAI uyumlu Speech-to-Text (`whisper-1` veya yerel Whisper uç noktaları), seçim sonrası otomatik dinleme ve sistem anahtarlığı (`secret-tool` / `safeStorage`) üzerinden güvenli API anahtarı saklama.
+- **Yerel Linux Sistem Tepsisi ve Wayland Desteği:** Türkçe ve İngilizce yerelleştirilmiş sistem tepsisi menüsü, kart dışı tıklama geçirgenliği (`wl_surface.set_input_region` / XShape) ve `system` / `dark` / `light` temalarla çalışır.
 
 ---
 
 ## 📦 Gereksinimler
 
-Sisteminizde aşağıdakilerin kurulu olması gerekir:
-
--   `spectacle` (Ekran görüntüsü için)
--   `kdialog` veya `zenity` (Diyalog pencereleri için)
--   Python 3.10+
--   Google Gemini API Anahtarı
+- **Node.js** `>= 22.0.0`
+- Kurulu ve yetkilendirilmiş **OpenCode**:
+  ```bash
+  # OpenCode kurulumunu ve oturumunu doğrulayın
+  opencode --version
+  opencode auth login
+  ```
+- **Linux Masaüstü:** Wayland (KDE Plasma 6, GNOME, Hyprland, Sway, COSMIC) veya X11.
 
 ---
 
 ## 🛠️ Kurulum
 
-Tux Select; sanal ortamı (venv), bağımlılıkları ve yol (path) entegrasyonunu halleden otomatik scriptlerle gelir.
+npm ile global olarak kurun:
 
-1.  **Depoyu klonlayın (veya indirin):**
-    ```bash
-    git clone [https://github.com/dethrandir23/tux-select.git](https://github.com/dethrandir23/tux-select.git)
-    cd tux-select
-    ```
+```bash
+npm install -g tux-select
+```
 
-2.  **Kurulum scriptini çalıştırın:**
+Veya kaynak koddan derleyip çalıştırın:
 
-    * **🇹🇷 Türkçe Kurulum:**
-        ```bash
-        chmod +x setup-tr.sh
-        ./setup-tr.sh
-        ```
+```bash
+git clone https://github.com/dethrandir23/tux-select.git
+cd tux-select
+npm install
+npm run build
+npm link
+```
 
-    * **🇺🇸 İngilizce Kurulum:**
-        ```bash
-        chmod +x setup.sh
-        ./setup.sh
-        ```
+Ortamınızı, XDG portallarını, `.desktop` kaydını ve OpenCode bağlantısını kontrol edin:
 
-Bu script şunları yapar:
-* Uygulamayı `~/.local/share/tux-select` dizinine kurar.
-* Özel bir Python sanal ortamı (venv) oluşturur.
-* Gerekli Python kütüphanelerini yükler.
-* Gemini API Anahtarınızı sorar ve kaydeder (eğer yoksa).
-* `~/.local/bin` içinde global bir `tux-select` komutu oluşturur.
-* Uygulama Menüsünde görünmesi için Masaüstü Kısayolu oluşturur.
+```bash
+tux-select doctor
+```
 
 ---
 
-## 🔑 API Anahtarı Kurulumu
+## 🚀 Kullanım ve CLI Komutları
 
-Kurulum scripti anahtarınızı otomatik olarak soracaktır. Ancak daha sonra manuel olarak değiştirmek isterseniz:
-
-Şu dosyayı düzenleyin:
-`~/.gemini_api_key`
+Arka plan tepsi servisini başlatın:
 
 ```bash
-echo "YENI_API_ANAHTARINIZ" > ~/.gemini_api_key
-````
-
------
-
-## 🚀 Kullanım
-
-Kurulum scripti uygulamayı PATH'inize eklediği için, **herhangi bir terminal penceresinden** sadece şunu yazarak çalıştırabilirsiniz:
-
-```bash
-tux-select --mode <image|prompt|image_and_prompt>
+tux-select start
 ```
 
-### Örnekler:
+Tüm CLI alt komutları:
 
-```bash
-tux-select --mode image
-tux-select --mode prompt
-tux-select --mode image_and_prompt
+| Komut | Açıklama |
+| --- | --- |
+| `tux-select` / `tux-select start` | Arka plan sistem tepsisi servisini başlatır (zaten çalışıyorsa işlem yapmaz) |
+| `tux-select trigger` | Ekran seçim katmanını tetikler (gerekirse servisi otomatik başlatır) |
+| `tux-select settings` | Ayarlar penceresini açar |
+| `tux-select autostart enable` | Oturum açılışında otomatik başlatmayı etkinleştirir |
+| `tux-select autostart disable` | Oturum açılışında otomatik başlatmayı devre dışı bırakır |
+| `tux-select doctor` | Linux oturumu, XDG portalları, `.desktop` girişi ve OpenCode durumunu raporlar |
+
+### Katman İçi Kısayollar
+
+- **Sürükle** → bölge seçimi + görsel ön analiz ve yüzen sohbet kartı
+- **Yazmaya başla** → ekran yakalamayı atla ve doğrudan metin sorusu sor
+- **`Tab`** → önerilen takip sorusunu kabul et
+- **`Esc`** → ses kaydını iptal et veya pencereyi kapat (aktif turu durdurur)
+- **Terminal simgesi** → oturumu OpenCode CLI veya OpenCode Desktop’a devret
+
+---
+
+## ⌨️ Wayland Pencere Yöneticisi Kısayolları (Sway / i3 / Hyprland)
+
+`org.freedesktop.portal.GlobalShortcuts` destekleyen ortamlarda (ör. KDE Plasma 6 ve güncel GNOME/Hyprland kurulumları) Tux Select global kısayolu otomatik kaydeder.
+
+Pencere yöneticiniz GlobalShortcuts portalını sunmuyorsa (ör. **Sway**, **i3** veya minimal Wayland oturumları), kısayolu doğrudan yapılandırmanıza ekleyin:
+
+```text
+# Sway / i3 (~/.config/sway/config veya ~/.config/i3/config)
+bindsym Mod1+Shift+space exec tux-select trigger
 ```
 
------
+```text
+# Hyprland (~/.config/hypr/hyprland.conf)
+bind = ALT SHIFT, SPACE, exec, tux-select trigger
+```
 
-## ⌨️ Önerilen Global Kısayollar
+Oturumunuzda `GlobalShortcuts` desteğinin durumunu görmek için `tux-select doctor` komutunu çalıştırabilirsiniz.
 
-Aracı anında kullanmak için Masaüstü Ortamınızda (Örn: KDE Sistem Ayarları → Kısayollar → Özel Kısayollar) şu kısayolları ayarlayın.
-
-**Hedef Komut:**
-Tam dosya yolu yazmanıza gerek yok. Sadece global komutu kullanın:
-
-  * **Görüntü Modu:** `tux-select --mode image`
-  * **Prompt Modu:** `tux-select --mode prompt`
-  * **Görüntü + Prompt:** `tux-select --mode image_and_prompt`
-
-**Önerilen Tuş Kombinasyonları:**
-
-  - **Alt + Shift + A** → Görüntü Modu
-  - **Alt + Shift + S** → Prompt Modu
-  - **Alt + Shift + D** → Görüntü + Prompt Modu
-
------
-
-## 🗑️ Kaldırma (Uninstall)
-
-Uygulamayı, sanal ortamı ve kısayolları sisteminizden tamamen kaldırmak için kaynak klasördeki kaldırma scriptini çalıştırmanız yeterlidir:
-
-  * **🇹🇷 Türkçe:** `./uninstall-tr.sh`
-  * **🇺🇸 İngilizce:** `./uninstall.sh`
-
------
+---
 
 ## 📁 Proje Yapısı
 
-```
+```text
 tux-select/
-├── setup.sh           # İngilizce Kurulum Scripti
-├── setup-tr.sh        # Türkçe Kurulum Scripti
-├── uninstall.sh       # İngilizce Kaldırma Scripti
-├── uninstall-tr.sh    # Türkçe Kaldırma Scripti
-├── run_tux.sh         # Dahili başlatıcı
-├── requirements.txt
-└── tux_select/        # Kaynak Kodlar
-    ├── main.py
-    ├── dialogs.py
-    ├── utils.py
-    ├── constants.py
-    ├── screen_capture.py
-    └── system_prompts.py
+├── apps/
+│   └── desktop/          # Electron ana servisi, sistem tepsisi, preload, kontrolcü ve CLI
+├── packages/
+│   ├── core/             # Yapılandırma deposu, OpenCode v2 köprüsü, i18n, ses ve devir (handoff)
+│   ├── platform-linux/   # Ortam/portal tespiti, XDG masaüstü kaydı, IPC soketi, yakalama, shape sync
+│   └── ui/               # React + Vite cam efektli katman, ayarlar ve kurulum arayüzü
+├── package.json
+└── vitest.config.ts
 ```
 
------
+---
 
 ## 📄 Lisans
 
-Bu proje GPL Lisansı altında lisanslanmıştır. Detaylar için [LICENSE](https://www.google.com/search?q=LICENSE) dosyasına bakınız.
+Bu proje **GNU General Public License v3.0** altında lisanslanmıştır. Ayrıntılar için [LICENSE](./LICENSE) dosyasına bakınız.
 
------
+---
 
-## 👤 Yazar
+## 👤 Geliştirici
 
-**Bekir Efe Öztürk** GitHub: [@dethrandir23](https://github.com/dethrandir23)  
-E-posta: **efeoztrk23@proton.me**
+**Bekir Efe Öztürk**
+GitHub: [@dethrandir23](https://github.com/dethrandir23) · E-posta: `efeoztrk23@proton.me`
