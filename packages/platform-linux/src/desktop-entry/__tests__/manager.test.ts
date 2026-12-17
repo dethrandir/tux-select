@@ -28,6 +28,7 @@ describe("desktop-entry manager", () => {
     const dataHome = join(tempDir, "data");
     const writtenPath = await ensureDesktopEntry("/usr/bin/tux-select", {
       dataHome,
+      iconPath: "/opt/tux-select/assets/icon.png",
     });
 
     expect(writtenPath).toBe(
@@ -39,6 +40,7 @@ describe("desktop-entry manager", () => {
     expect(lines[0]).toBe("[Desktop Entry]");
     expect(lines).toContain("Type=Application");
     expect(lines).toContain("Name=Tux Select");
+    expect(lines).toContain("Icon=/opt/tux-select/assets/icon.png");
     expect(lines).toContain(`StartupWMClass=${APP_DESKTOP_ID}`);
     expect(lines).toContain("Exec=/usr/bin/tux-select start");
     expect(lines).toContain("Terminal=false");

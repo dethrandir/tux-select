@@ -29,7 +29,7 @@ describe("ConfigStore", () => {
     expect(config.version).toBe(2);
     expect(config.language).toBe("auto");
     expect(config.shortcut).toBe("Alt+Shift+Space");
-    expect(config.autostart).toBe(false);
+    expect(config.autostart).toBe(true);
     expect(config.onboardingCompleted).toBe(false);
     expect(config.theme.mode).toBe("system");
     expect(config.theme.glassOpacity).toBeGreaterThan(0);

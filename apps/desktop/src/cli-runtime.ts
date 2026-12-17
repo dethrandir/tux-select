@@ -1,5 +1,6 @@
 export { ConfigStore } from "@tux-select/core";
 export {
+  ensureDesktopEntry,
   getSocketPath,
   sendIpcCommand,
   setAutostart,

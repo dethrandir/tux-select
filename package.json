@@ -4,7 +4,25 @@
   "type": "module",
   "private": false,
   "description": "Linux desktop AI overlay powered by OpenCode",
-  "license": "GPL-3.0",
+  "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dethrandir/tux-select.git"
+  },
+  "homepage": "https://github.com/dethrandir/tux-select#readme",
+  "bugs": {
+    "url": "https://github.com/dethrandir/tux-select/issues"
+  },
+  "keywords": [
+    "linux",
+    "wayland",
+    "x11",
+    "ai",
+    "opencode",
+    "screenshot",
+    "overlay",
+    "assistant"
+  ],
   "bin": {
     "tux-select": "./apps/desktop/bin/tux-select.mjs"
   },
@@ -32,7 +50,8 @@
   "scripts": {
     "build": "npm run build --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "test": "vitest run"
+    "test": "vitest run",
+    "postinstall": "node apps/desktop/bin/postinstall.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

@@ -47,7 +47,7 @@ export function createAppConfigSchema(homeDir?: string) {
     version: z.literal(2).default(2),
     language: z.string().min(1).default("auto"),
     shortcut: z.string().min(1).default("Alt+Shift+Space"),
-    autostart: z.boolean().default(false),
+    autostart: z.boolean().default(true),
     onboardingCompleted: z.boolean().default(false),
     theme: ThemeConfigSchema.default({
       mode: "system",

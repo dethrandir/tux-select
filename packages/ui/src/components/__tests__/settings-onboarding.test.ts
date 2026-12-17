@@ -162,7 +162,7 @@ describe("settings form and config patch generation", () => {
       ...form,
       language: "tr",
       shortcut: "Ctrl+Alt+Space",
-      autostart: true,
+      autostart: false,
       freezeOnTrigger: false,
       themeMode: "light" as const,
       glassOpacity: 0.9,
@@ -183,7 +183,7 @@ describe("settings form and config patch generation", () => {
     expect(patch).toEqual({
       language: "tr",
       shortcut: "Ctrl+Alt+Space",
-      autostart: true,
+      autostart: false,
       theme: {
         mode: "light",
         glassOpacity: 0.9,

@@ -216,11 +216,20 @@ async function startDaemon(): Promise<void> {
   const openCodeBridge = new OpenCodeBridge();
   const environment = await detectLinuxEnvironment();
 
-  await ensureDesktopEntry(CLI_BIN_PATH).catch((err) => {
-    console.warn("[tux-select] Failed to write .desktop entry:", err);
-  });
+  await ensureDesktopEntry(CLI_BIN_PATH, { iconPath: APP_ICON_PATH }).catch(
+    (err) => {
+      console.warn("[tux-select] Failed to write .desktop entry:", err);
+    },
+  );
 
   const initialConfig = await configStore.load();
+  if (initialConfig.autostart) {
+    await setAutostart(true, CLI_BIN_PATH, { iconPath: APP_ICON_PATH }).catch(
+      (err) => {
+        console.warn("[tux-select] Failed to ensure autostart entry:", err);
+      },
+    );
+  }
 
   let overlayWin: BrowserWindow | null = null;
   let settingsWin: BrowserWindow | null = null;
@@ -628,7 +637,9 @@ async function startDaemon(): Promise<void> {
     async (_event, patch: ConfigPatch): Promise<AppConfig> => {
       const updated = await configStore.save(patch);
       if (patch.autostart !== undefined) {
-        await setAutostart(updated.autostart, CLI_BIN_PATH).catch((err) => {
+        await setAutostart(updated.autostart, CLI_BIN_PATH, {
+          iconPath: APP_ICON_PATH,
+        }).catch((err) => {
           console.warn("[tux-select] Failed to update autostart:", err);
         });
       }

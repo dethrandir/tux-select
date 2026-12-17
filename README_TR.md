@@ -2,7 +2,7 @@
 
 **OpenCode** ile güçlendirilmiş hafif bir Linux masaüstü yapay zeka katmanı — ekranınızın herhangi bir bölgesini seçin veya doğrudan yazmaya başlayın; kodları, terminal hatalarını, logları ve arayüzleri cam efektli yüzen bir asistanda analiz edin.
 
-Geliştirici: **Bekir Efe Öztürk** · GitHub: [@dethrandir23](https://github.com/dethrandir23) · E-posta: `efeoztrk23@proton.me`
+Geliştirici: **Bekir Efe Öztürk** · GitHub: [@dethrandir](https://github.com/dethrandir) · E-posta: `efeoztrk23@proton.me`
 
 ---
 
@@ -33,7 +33,7 @@ Geliştirici: **Bekir Efe Öztürk** · GitHub: [@dethrandir23](https://github.c
 
 ## 🛠️ Kurulum
 
-npm ile global olarak kurun:
+npm ile global olarak kurun (masaüstü kaydını ve oturum açılışında otomatik başlatmayı kurulumda ekler; isterseniz `tux-select autostart disable` ile kapatabilirsiniz):
 
 ```bash
 npm install -g tux-select
@@ -42,7 +42,7 @@ npm install -g tux-select
 Veya kaynak koddan derleyip çalıştırın:
 
 ```bash
-git clone https://github.com/dethrandir23/tux-select.git
+git clone https://github.com/dethrandir/tux-select.git
 cd tux-select
 npm install
 npm run build

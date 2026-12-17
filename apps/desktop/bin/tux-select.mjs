@@ -16,6 +16,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DESKTOP_DIR = path.resolve(__dirname, "..");
 const MAIN_ENTRY = path.join(DESKTOP_DIR, "dist", "main.js");
+const APP_ICON_PATH = path.join(DESKTOP_DIR, "assets", "icon.png");
 const PKG_JSON_PATH = path.resolve(DESKTOP_DIR, "../../package.json");
 
 const require = createRequire(import.meta.url);
@@ -96,7 +97,9 @@ async function main() {
       return;
     }
     const desired = sub === "enable";
-    const enabled = await setAutostart(desired, __filename);
+    const enabled = await setAutostart(desired, __filename, {
+      iconPath: APP_ICON_PATH,
+    });
     await new ConfigStore().save({ autostart: enabled });
     console.log(enabled ? "Autostart enabled." : "Autostart disabled.");
     return;

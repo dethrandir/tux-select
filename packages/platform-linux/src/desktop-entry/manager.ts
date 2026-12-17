@@ -4,12 +4,13 @@ import path from "node:path";
 
 export const APP_DESKTOP_ID = "dev.dethrandir.TuxSelect";
 
-/** Optional XDG Base Directory overrides for desktop entry and autostart management. */
+/** Optional XDG Base Directory and icon overrides for desktop entry and autostart management. */
 export interface XdgDirs {
   dataHome?: string;
   configHome?: string;
   homeDir?: string;
   env?: NodeJS.ProcessEnv;
+  iconPath?: string;
 }
 
 const RESERVED_EXEC_CHARS_RE = /[\s"'\\><~|&;$*?#()`]/;
@@ -79,23 +80,35 @@ function formatDesktopExecArg(arg: string): string {
   return withEscapedPercent;
 }
 
-function buildDesktopEntryContent(execPath: string): string {
+function buildDesktopEntryContent(execPath: string, iconPath?: string): string {
   const normalized = execPath.trim();
   if (normalized.length === 0 || /[\r\n\0]/.test(execPath)) {
     throw new Error("execPath must be a non-empty single-line executable path");
   }
 
-  return [
+  const normalizedIcon = iconPath?.trim();
+  if (normalizedIcon && /[\r\n\0]/.test(normalizedIcon)) {
+    throw new Error("iconPath must be a single-line path");
+  }
+
+  const lines = [
     "[Desktop Entry]",
     "Type=Application",
     "Name=Tux Select",
     "Comment=Linux desktop AI overlay powered by OpenCode",
     `Exec=${formatDesktopExecArg(normalized)} start`,
+  ];
+  if (normalizedIcon) {
+    lines.push(`Icon=${normalizedIcon}`);
+  }
+  lines.push(
     "Terminal=false",
     `StartupWMClass=${APP_DESKTOP_ID}`,
     "Categories=Utility;",
     "",
-  ].join("\n");
+  );
+
+  return lines.join("\n");
 }
 
 function isEntryDisabledByKeys(content: string): boolean {
@@ -138,8 +151,9 @@ function isEntryDisabledByKeys(content: string): boolean {
 async function writeDesktopFile(
   filePath: string,
   execPath: string,
+  iconPath?: string,
 ): Promise<void> {
-  const content = buildDesktopEntryContent(execPath);
+  const content = buildDesktopEntryContent(execPath, iconPath);
   await mkdir(path.dirname(filePath), { recursive: true });
   await writeFile(filePath, content, { encoding: "utf8", mode: 0o644 });
 }
@@ -153,7 +167,7 @@ export async function ensureDesktopEntry(
   dirs?: XdgDirs,
 ): Promise<string> {
   const filePath = getDesktopEntryPath(dirs);
-  await writeDesktopFile(filePath, execPath);
+  await writeDesktopFile(filePath, execPath, dirs?.iconPath);
   return filePath;
 }
 
@@ -173,7 +187,7 @@ export async function setAutostart(
     return false;
   }
 
-  await writeDesktopFile(filePath, execPath);
+  await writeDesktopFile(filePath, execPath, dirs?.iconPath);
   return true;
 }
 

@@ -2,7 +2,7 @@
 
 A lightweight Linux desktop AI overlay powered by **OpenCode** — select any region of your screen or start typing right away to inspect code, terminal errors, logs, and UI in a floating glassmorphic assistant.
 
-Developed by **Bekir Efe Öztürk** · GitHub: [@dethrandir23](https://github.com/dethrandir23) · Email: `efeoztrk23@proton.me`
+Developed by **Bekir Efe Öztürk** · GitHub: [@dethrandir](https://github.com/dethrandir) · Email: `efeoztrk23@proton.me`
 
 ---
 
@@ -33,7 +33,7 @@ Developed by **Bekir Efe Öztürk** · GitHub: [@dethrandir23](https://github.co
 
 ## 🛠️ Installation
 
-Install globally via npm:
+Install globally via npm (automatically registers the desktop entry and enables XDG autostart on login; disable anytime with `tux-select autostart disable`):
 
 ```bash
 npm install -g tux-select
@@ -42,7 +42,7 @@ npm install -g tux-select
 Or run from source in this repository:
 
 ```bash
-git clone https://github.com/dethrandir23/tux-select.git
+git clone https://github.com/dethrandir/tux-select.git
 cd tux-select
 npm install
 npm run build
