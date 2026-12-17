@@ -1,12 +1,16 @@
 #!/usr/bin/env node
 
 import { spawn } from "node:child_process";
+import fs from "node:fs";
+import { mkdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   ConfigStore,
+  detectLinuxSandboxStatus,
   getSocketPath,
+  resolveDaemonLogPath,
   runDoctor,
   sendIpcCommand,
   setAutostart,
@@ -25,7 +29,7 @@ function printHelp() {
   console.log(`Tux Select — Linux desktop AI overlay powered by OpenCode
 
 Usage:
-  tux-select [command]
+  tux-select [command] [options]
 
 Commands:
   start                 Start the Tux Select background tray daemon (default)
@@ -33,9 +37,10 @@ Commands:
   settings              Open the Settings window (starts daemon if needed)
   autostart enable      Enable XDG autostart on login
   autostart disable     Disable XDG autostart on login
-  doctor                Inspect Linux session, portals, desktop entry, and OpenCode
+  doctor                Inspect Linux session, portals, daemon, desktop entry, and OpenCode
 
 Options:
+  --foreground          Run daemon attached to this terminal (useful for debugging)
   -h, --help            Show this help message
   -v, --version         Show version number`);
 }
@@ -49,26 +54,148 @@ function getVersion() {
   }
 }
 
-function spawnDaemon(extraArgs = []) {
-  const electronBinary = require("electron");
-  if (typeof electronBinary !== "string" || electronBinary.length === 0) {
+function resolveElectronBinary() {
+  try {
+    const electronBinary = require("electron");
+    return typeof electronBinary === "string" && electronBinary.length > 0
+      ? electronBinary
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readLogTail(logPath, maxLines = 15) {
+  try {
+    const raw = await readFile(logPath, "utf8");
+    const lines = raw
+      .split(/\r?\n/)
+      .map((line) => line.trimEnd())
+      .filter((line) => line.length > 0);
+    return lines.slice(-maxLines).join("\n");
+  } catch {
+    return "";
+  }
+}
+
+async function spawnDaemon(extraArgs = [], { foreground = false } = {}) {
+  const electronBinary = resolveElectronBinary();
+  if (!electronBinary) {
     throw new Error("Could not locate Electron binary.");
   }
 
-  const child = spawn(electronBinary, [MAIN_ENTRY, ...extraArgs], {
+  const sandboxStatus = await detectLinuxSandboxStatus(electronBinary);
+  const forceSandbox = process.env.TUX_SELECT_FORCE_SANDBOX === "1";
+  const electronArgs = [];
+  if (sandboxStatus.needsNoSandboxFallback && !forceSandbox) {
+    electronArgs.push("--no-sandbox");
+  }
+  electronArgs.push(MAIN_ENTRY, ...extraArgs);
+
+  if (foreground) {
+    const child = spawn(electronBinary, electronArgs, {
+      stdio: "inherit",
+      shell: false,
+    });
+    await new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("exit", (code, signal) => {
+        if (code && code !== 0) {
+          process.exitCode = code;
+        } else if (signal) {
+          process.exitCode = 1;
+        }
+        resolve();
+      });
+    });
+    return;
+  }
+
+  const logPath = resolveDaemonLogPath();
+  let logFd = null;
+  try {
+    await mkdir(path.dirname(logPath), { recursive: true });
+    logFd = fs.openSync(logPath, "w", 0o600);
+  } catch {
+    logFd = null;
+  }
+
+  const child = spawn(electronBinary, electronArgs, {
     detached: true,
-    stdio: "ignore",
+    stdio: logFd !== null ? ["ignore", logFd, logFd] : "ignore",
     shell: false,
   });
-  child.on("error", (err) => {
-    console.error(`[tux-select] Failed to start daemon: ${err.message}`);
+
+  let exitedEarly = null;
+  let spawnError = null;
+  child.once("error", (err) => {
+    spawnError = err;
   });
+  child.once("exit", (code, signal) => {
+    exitedEarly = { code, signal };
+  });
+
+  // Poll IPC socket briefly so immediate startup crashes (e.g. AppArmor/sandbox)
+  // are surfaced clearly instead of silently returning 0.
+  const socketPath = getSocketPath();
+  const deadline = Date.now() + 2500;
+  try {
+    while (Date.now() < deadline) {
+      if (spawnError || exitedEarly) {
+        break;
+      }
+      const alive = await sendIpcCommand(socketPath, "ping", 150);
+      if (alive) {
+        child.unref();
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 120));
+    }
+  } finally {
+    if (logFd !== null) {
+      try {
+        fs.closeSync(logFd);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  if (spawnError) {
+    throw new Error(`Failed to start daemon: ${spawnError.message}`);
+  }
+
+  if (exitedEarly) {
+    const tail = await readLogTail(logPath);
+    const reason = exitedEarly.signal
+      ? `signal ${exitedEarly.signal}`
+      : `exit code ${exitedEarly.code ?? 1}`;
+    console.error(`[tux-select] Daemon exited unexpectedly (${reason}).`);
+    if (tail) {
+      console.error(`\n--- ${logPath} ---\n${tail}\n`);
+    }
+    if (
+      tail.includes("chrome-sandbox") ||
+      tail.includes("setuid_sandbox_host") ||
+      exitedEarly.signal === "SIGTRAP"
+    ) {
+      console.error(
+        "[tux-select] Hint: Ubuntu AppArmor may be blocking Chromium user namespaces. Run `tux-select doctor` or try `tux-select start --foreground`.",
+      );
+    }
+    process.exitCode = 1;
+    return;
+  }
+
+  // Child is still alive after startup grace window (e.g. cold Electron launch).
   child.unref();
 }
 
 async function main() {
   const args = process.argv.slice(2);
-  const cmd = args[0] ?? "start";
+  const foreground = args.includes("--foreground");
+  const positional = args.filter((a) => a !== "--foreground");
+  const cmd = positional[0] ?? "start";
 
   if (cmd === "-h" || cmd === "--help" || cmd === "help") {
     printHelp();
@@ -84,13 +211,14 @@ async function main() {
     const { formatted } = await runDoctor({
       version: getVersion(),
       cliPath: __filename,
+      electronBinaryPath: resolveElectronBinary(),
     });
     process.stdout.write(formatted);
     return;
   }
 
   if (cmd === "autostart") {
-    const sub = args[1];
+    const sub = positional[1];
     if (sub !== "enable" && sub !== "disable") {
       console.error("Usage: tux-select autostart <enable|disable>");
       process.exitCode = 1;
@@ -112,14 +240,14 @@ async function main() {
     if (alive) {
       return;
     }
-    spawnDaemon();
+    await spawnDaemon([], { foreground });
     return;
   }
 
   if (cmd === "trigger") {
     const sent = await sendIpcCommand(socketPath, "trigger");
     if (!sent) {
-      spawnDaemon(["--trigger-on-ready"]);
+      await spawnDaemon(["--trigger-on-ready"], { foreground });
     }
     return;
   }
@@ -127,7 +255,7 @@ async function main() {
   if (cmd === "settings") {
     const sent = await sendIpcCommand(socketPath, "settings");
     if (!sent) {
-      spawnDaemon(["--open-settings"]);
+      await spawnDaemon(["--open-settings"], { foreground });
     }
     return;
   }

@@ -94,15 +94,35 @@ If your compositor does not expose the GlobalShortcuts portal (e.g. **Sway**, **
 
 ```text
 # Sway / i3 (~/.config/sway/config or ~/.config/i3/config)
-bindsym Mod1+Shift+space exec tux-select trigger
+bindsym $mod+x exec tux-select trigger
 ```
 
 ```text
 # Hyprland (~/.config/hypr/hyprland.conf)
-bind = ALT SHIFT, SPACE, exec, tux-select trigger
+bind = SUPER, X, exec, tux-select trigger
 ```
 
 Run `tux-select doctor` at any time to see whether `GlobalShortcuts` is available in your session.
+
+---
+
+## 🛡️ Ubuntu 24.04+ / AppArmor & Troubleshooting
+
+On Ubuntu 24.04+/26.04 with `kernel.apparmor_restrict_unprivileged_userns=1`, `tux-select` automatically detects the restriction and passes `--no-sandbox` when launching its local-only Electron UI (so `npm install -g tux-select` works out of the box without root).
+
+If you prefer keeping Chromium's OS userns sandbox enabled, install an AppArmor profile for your Electron binary at `/etc/apparmor.d/tux-select` (and load it with `sudo apparmor_parser -r /etc/apparmor.d/tux-select`):
+
+```apparmor
+abi <abi/4.0>,
+include <tunables/global>
+
+profile "tux-select" "/path/to/node_modules/electron/dist/electron" flags=(unconfined) {
+  userns,
+  include if exists <local/tux-select>
+}
+```
+
+Background daemon logs are written to `~/.local/state/tux-select/daemon.log`, or run `tux-select start --foreground` for live terminal output.
 
 ---
 
@@ -131,4 +151,4 @@ Licensed under the **GNU General Public License v3.0**. See [LICENSE](./LICENSE)
 ## 👤 Author
 
 **Bekir Efe Öztürk**
-GitHub: [@dethrandir23](https://github.com/dethrandir23) · Email: `efeoztrk23@proton.me`
+GitHub: [@dethrandir](https://github.com/dethrandir) · Email: `efeoztrk23@proton.me`

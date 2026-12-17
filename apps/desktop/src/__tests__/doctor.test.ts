@@ -36,6 +36,15 @@ function createDoctorDeps(overrides: Partial<DoctorDeps> = {}): DoctorDeps {
       config: defaultConfig,
     }),
     desktopEntryPath: "/home/testuser/.local/share/applications/dev.dethrandir.TuxSelect.desktop",
+    socketPath: "/run/user/1000/tux-select.sock",
+    daemonLogPath: "/home/testuser/.local/state/tux-select/daemon.log",
+    pingDaemon: async () => true,
+    detectSandboxStatus: async () => ({
+      usernsRestricted: false,
+      suidSandboxReady: false,
+      appArmorProfilePresent: false,
+      needsNoSandboxFallback: false,
+    }),
     fileExists: async () => true,
     isAutostartEnabled: async () => false,
     hasSttApiKey: async () => false,
@@ -51,6 +60,8 @@ describe("doctor", () => {
 
     expect(output).toContain("Session: wayland");
     expect(output).toContain("Desktop: kde");
+    expect(output).toContain("Status: running (/run/user/1000/tux-select.sock)");
+    expect(output).toContain("AppArmor userns: unrestricted");
     expect(output).toContain("GlobalShortcuts: available");
     expect(output).toContain("ScreenCast: available");
     expect(output).toContain("Screenshot: available");
@@ -110,5 +121,25 @@ describe("doctor", () => {
     const noAuthText = formatDoctorReport(noAuthReport);
     expect(noAuthText).toContain("OpenCode service: no_auth");
     expect(noAuthText).toContain("opencode auth login");
+  });
+
+  it("reports stopped daemon and Ubuntu AppArmor --no-sandbox fallback status", async () => {
+    const report = await collectDoctorReport(
+      createDoctorDeps({
+        pingDaemon: async () => false,
+        detectSandboxStatus: async () => ({
+          usernsRestricted: true,
+          suidSandboxReady: false,
+          appArmorProfilePresent: false,
+          needsNoSandboxFallback: true,
+        }),
+      }),
+    );
+
+    const output = formatDoctorReport(report);
+    expect(output).toContain("Status: stopped (/run/user/1000/tux-select.sock)");
+    expect(output).toContain(
+      "AppArmor userns: restricted (auto --no-sandbox fallback active)",
+    );
   });
 });

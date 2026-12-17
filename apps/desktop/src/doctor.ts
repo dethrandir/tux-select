@@ -12,14 +12,25 @@ import {
 import {
   APP_DESKTOP_ID,
   detectLinuxEnvironment,
+  getSocketPath,
   isAutostartEnabled,
   type LinuxEnvironment,
+  sendIpcCommand,
 } from "@tux-select/platform-linux";
+import {
+  detectLinuxSandboxStatus,
+  type LinuxSandboxStatus,
+  resolveDaemonLogPath,
+} from "./sandbox.js";
 import { createSecretStore } from "./secret-store.js";
 
 export interface DoctorReport {
   version: string;
   environment: LinuxEnvironment;
+  daemonRunning: boolean;
+  socketPath: string;
+  daemonLogPath: string;
+  sandboxStatus: LinuxSandboxStatus;
   desktopId: string;
   desktopEntryPath: string;
   desktopEntryExists: boolean;
@@ -39,8 +50,13 @@ export interface DoctorDeps {
   env?: NodeJS.ProcessEnv;
   homeDir?: string;
   cliPath?: string;
+  electronBinaryPath?: string | null;
   desktopEntryPath?: string;
+  socketPath?: string;
+  daemonLogPath?: string;
   detectEnvironment?: () => Promise<LinuxEnvironment>;
+  pingDaemon?: (socketPath: string) => Promise<boolean>;
+  detectSandboxStatus?: () => Promise<LinuxSandboxStatus>;
   ensureConnected?: () => Promise<ConnectionState>;
   detectInstall?: () => Promise<DetectedOpenCodeInstall>;
   loadConfig?: () => Promise<{ configPath: string; config: AppConfig }>;
@@ -79,6 +95,9 @@ export async function collectDoctorReport(
   const version = deps.version ?? "2.0.0";
   const desktopEntryPath =
     deps.desktopEntryPath ?? resolveDefaultDesktopEntryPath(env, homeDir);
+  const socketPath = deps.socketPath ?? getSocketPath(env);
+  const daemonLogPath =
+    deps.daemonLogPath ?? resolveDaemonLogPath(env, homeDir);
 
   const configStore = new ConfigStore({ env, homeDir });
   const secretStore = createSecretStore({ env });
@@ -86,6 +105,8 @@ export async function collectDoctorReport(
 
   const [
     environment,
+    daemonRunning,
+    sandboxStatus,
     openCodeStatus,
     detectedInstall,
     loadedConfig,
@@ -94,6 +115,12 @@ export async function collectDoctorReport(
     hasSttApiKey,
   ] = await Promise.all([
     deps.detectEnvironment ? deps.detectEnvironment() : detectLinuxEnvironment(env),
+    deps.pingDaemon
+      ? deps.pingDaemon(socketPath)
+      : sendIpcCommand(socketPath, "ping", 400),
+    deps.detectSandboxStatus
+      ? deps.detectSandboxStatus()
+      : detectLinuxSandboxStatus(deps.electronBinaryPath),
     deps.ensureConnected
       ? deps.ensureConnected()
       : openCodeBridge.ensureConnected(),
@@ -122,6 +149,10 @@ export async function collectDoctorReport(
   return {
     version,
     environment,
+    daemonRunning,
+    socketPath,
+    daemonLogPath,
+    sandboxStatus,
     desktopId: APP_DESKTOP_ID,
     desktopEntryPath,
     desktopEntryExists,
@@ -174,6 +205,19 @@ export function formatDoctorReport(report: DoctorReport): string {
   }
 
   lines.push(
+    "",
+    "Daemon",
+    `  Status: ${report.daemonRunning ? "running" : "stopped"} (${report.socketPath})`,
+    `  Log: ${report.daemonLogPath}`,
+    `  AppArmor userns: ${
+      !report.sandboxStatus.usernsRestricted
+        ? "unrestricted"
+        : report.sandboxStatus.needsNoSandboxFallback
+          ? "restricted (auto --no-sandbox fallback active)"
+          : report.sandboxStatus.appArmorProfilePresent
+            ? "restricted (AppArmor profile installed)"
+            : "restricted (SUID chrome-sandbox ready)"
+    }`,
     "",
     "Desktop & Config",
     `  Desktop ID: ${report.desktopId}`,

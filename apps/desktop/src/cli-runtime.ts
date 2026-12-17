@@ -6,3 +6,8 @@ export {
   setAutostart,
 } from "@tux-select/platform-linux";
 export { runDoctor } from "./doctor.js";
+export {
+  buildAppArmorProfile,
+  detectLinuxSandboxStatus,
+  resolveDaemonLogPath,
+} from "./sandbox.js";

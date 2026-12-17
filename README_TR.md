@@ -94,15 +94,35 @@ Pencere yöneticiniz GlobalShortcuts portalını sunmuyorsa (ör. **Sway**, **i3
 
 ```text
 # Sway / i3 (~/.config/sway/config veya ~/.config/i3/config)
-bindsym Mod1+Shift+space exec tux-select trigger
+bindsym $mod+x exec tux-select trigger
 ```
 
 ```text
 # Hyprland (~/.config/hypr/hyprland.conf)
-bind = ALT SHIFT, SPACE, exec, tux-select trigger
+bind = SUPER, X, exec, tux-select trigger
 ```
 
 Oturumunuzda `GlobalShortcuts` desteğinin durumunu görmek için `tux-select doctor` komutunu çalıştırabilirsiniz.
+
+---
+
+## 🛡️ Ubuntu 24.04+ / AppArmor ve Sorun Giderme
+
+`kernel.apparmor_restrict_unprivileged_userns=1` aktif olan Ubuntu 24.04+/26.04 sistemlerde `tux-select`, yerel arayüzü root yetkisi gerektirmeden çalıştırabilmek için bu kısıtlamayı otomatik algılar ve `--no-sandbox` yedeğiyle başlar.
+
+Chromium OS userns sandbox'ını açık tutmayı tercih ederseniz `/etc/apparmor.d/tux-select` profili ekleyip `sudo apparmor_parser -r /etc/apparmor.d/tux-select` ile yükleyebilirsiniz:
+
+```apparmor
+abi <abi/4.0>,
+include <tunables/global>
+
+profile "tux-select" "/path/to/node_modules/electron/dist/electron" flags=(unconfined) {
+  userns,
+  include if exists <local/tux-select>
+}
+```
+
+Arka plan servis logları `~/.local/state/tux-select/daemon.log` dosyasına yazılır; canlı terminal çıktısı için `tux-select start --foreground` çalıştırabilirsiniz.
 
 ---
 
@@ -131,4 +151,4 @@ Bu proje **GNU General Public License v3.0** altında lisanslanmıştır. Ayrın
 ## 👤 Geliştirici
 
 **Bekir Efe Öztürk**
-GitHub: [@dethrandir23](https://github.com/dethrandir23) · E-posta: `efeoztrk23@proton.me`
+GitHub: [@dethrandir](https://github.com/dethrandir) · E-posta: `efeoztrk23@proton.me`
