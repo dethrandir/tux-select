@@ -201,12 +201,18 @@ describe("OpenCodeBridge", () => {
     });
     expect(spies.promptSession).toHaveBeenLastCalledWith({
       sessionID: "ses_123",
-      text: "Explain the error",
+      text: expect.stringMatching(
+        /The visual triage step is complete[\s\S]*Explain the error/,
+      ),
     });
 
-    // Second follow-up does not need to re-clear permissions
+    // Second follow-up does not need to re-clear permissions or repeat the triage override
     await bridge.sendFollowUp("ses_123", "Fix it");
     expect(spies.updateSession).toHaveBeenCalledTimes(1);
+    expect(spies.promptSession).toHaveBeenLastCalledWith({
+      sessionID: "ses_123",
+      text: "Fix it",
+    });
   });
 
   it("creates direct sessions with normal permissions and preserves user display text in getSessionMessages", async () => {
@@ -501,6 +507,15 @@ describe("OpenCodeBridge", () => {
         createdAt: 400,
       },
     ]);
+
+    // Reopened triage sessions also override the JSON-only format on the next follow-up
+    await bridge.sendFollowUp("ses_triage", "Keep going");
+    expect(spies.promptSession).toHaveBeenLastCalledWith({
+      sessionID: "ses_triage",
+      text: expect.stringMatching(
+        /The visual triage step is complete[\s\S]*Keep going/,
+      ),
+    });
   });
 
   it("interrupts active session and stops forwarding late SSE deltas after unsubscribe", async () => {

@@ -199,6 +199,23 @@ describe("detectOpenCodeInstall", () => {
     expect(withMissingTerminalEnv.terminalCommand).toBe("/usr/bin/ghostty");
   });
 
+  it("falls back to ~/.local/bin/opencode when PATH is minimal (GNOME autostart/desktop daemon)", async () => {
+    const detected = await detectOpenCodeInstall(
+      createProbeDeps({
+        env: {
+          HOME: "/home/tester",
+          PATH: "/usr/local/bin:/usr/bin:/bin",
+        },
+        executables: [
+          "/home/tester/.local/bin/opencode",
+          "/usr/bin/kitty",
+        ],
+      }),
+    );
+
+    expect(detected.cliPath).toBe("/home/tester/.local/bin/opencode");
+  });
+
   it("returns all nulls and needsChoice: false when nothing is installed", async () => {
     const detected = await detectOpenCodeInstall(createProbeDeps({}));
 

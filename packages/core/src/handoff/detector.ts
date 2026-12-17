@@ -266,8 +266,18 @@ async function detectCliPath(
     return fromPath;
   }
 
-  const fallbackPath = path.join(homeDir, ".opencode", "bin", "opencode");
-  return (await isExecutable(fallbackPath)) ? fallbackPath : null;
+  const candidates = [
+    path.join(homeDir, ".opencode", "bin", "opencode"),
+    path.join(homeDir, ".local", "bin", "opencode"),
+    "/usr/local/bin/opencode",
+    "/usr/bin/opencode",
+  ];
+  for (const candidate of candidates) {
+    if (await isExecutable(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
 }
 
 async function detectDesktopCommand(

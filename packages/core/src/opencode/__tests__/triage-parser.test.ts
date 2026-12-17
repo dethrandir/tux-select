@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildDirectPromptInstruction, buildTriagePrompt } from "../prompts.js";
+import {
+  buildDirectPromptInstruction,
+  buildPostTriagePromptInstruction,
+  buildTriagePrompt,
+} from "../prompts.js";
 import { parseTriageResponse } from "../triage-parser.js";
 
 describe("parseTriageResponse", () => {
@@ -90,5 +94,12 @@ describe("prompts", () => {
     expect(instruction).toContain("English");
     expect(instruction).toContain("user > app > system");
     expect(instruction).toContain("minimal reasoning");
+  });
+
+  it("buildPostTriagePromptInstruction overrides the earlier triage JSON-only format", () => {
+    const instruction = buildPostTriagePromptInstruction();
+    expect(instruction).toContain("triage step is complete");
+    expect(instruction).toContain("Do NOT reply with the triage JSON format");
+    expect(instruction).toContain("match the user's message language");
   });
 });

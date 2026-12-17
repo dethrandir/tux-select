@@ -17,13 +17,25 @@ export function buildTriagePrompt(defaultLang: string): string {
   const appLanguage = formatLanguageName(defaultLang);
   return [
     "Analyze the attached screen selection directly with minimal reasoning.",
-    "Respond ONLY with valid compact JSON (no markdown fences, no extra text) using this exact shape:",
+    "For this triage reply only, respond ONLY with valid compact JSON (no markdown fences, no extra text) using this exact shape:",
     '{"summary":"...","suggestion":"..."}',
     "Rules:",
     "- summary: at most 2 short, direct sentences describing what is shown; zero filler or preamble.",
     '- suggestion: 1 crisp follow-up question the user might ask next, or null if none.',
     `- Language priority (user > app > system): if the selected content clearly reflects a user language, reply in that language; otherwise reply in ${appLanguage}; otherwise fall back to the system locale.`,
   ].join("\n");
+}
+
+/**
+ * Overrides the earlier JSON-only triage instruction on the first follow-up
+ * sent in a triage session, so the model answers the user's question normally.
+ */
+export function buildPostTriagePromptInstruction(): string {
+  return [
+    "The visual triage step is complete. For this and all following turns, answer the user's message directly as a normal assistant with minimal reasoning and no filler.",
+    'Do NOT reply with the triage JSON format or any {"summary":"...","suggestion":"..."} wrapper; ignore the earlier triage instruction to respond only with compact JSON.',
+    "Language priority (user > app > system): always match the user's message language first; if unclear or non-linguistic, fall back to the app or system language.",
+  ].join(" ");
 }
 
 /**

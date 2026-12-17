@@ -11,9 +11,14 @@ import {
 } from "@opencode/client";
 import { Service, type Endpoint, type EnsureOptions } from "@opencode/client/service";
 import type { AppConfig } from "../config/schema.js";
+import { detectOpenCodeInstall } from "../handoff/detector.js";
 import { resolveAppLanguage } from "../i18n/index.js";
 import { mapOpenCodeEvent } from "./event-mapper.js";
-import { buildDirectPromptInstruction, buildTriagePrompt } from "./prompts.js";
+import {
+  buildDirectPromptInstruction,
+  buildPostTriagePromptInstruction,
+  buildTriagePrompt,
+} from "./prompts.js";
 import { parseTriageResponse } from "./triage-parser.js";
 import type { ConnectionState, MappedSessionUpdate, WidgetMessage, WidgetMessageTool } from "./types.js";
 
@@ -149,6 +154,7 @@ export class OpenCodeBridge {
   private client: OpenCodeClient | null = null;
   private endpoint: Endpoint | null = null;
   private readonly triageLockedSessions = new Set<string>();
+  private readonly triageOriginSessions = new Set<string>();
   private readonly permissionSessionMap = new Map<string, string>();
 
   constructor(options: OpenCodeBridgeOptions = {}) {
@@ -160,7 +166,17 @@ export class OpenCodeBridge {
   async ensureConnected(): Promise<ConnectionState> {
     let endpoint: Endpoint;
     try {
-      endpoint = await this.service.ensure(this.ensureOptions);
+      let ensureOptions = this.ensureOptions;
+      if (!ensureOptions?.command) {
+        const detected = await detectOpenCodeInstall();
+        if (detected.cliPath) {
+          ensureOptions = {
+            ...ensureOptions,
+            command: [detected.cliPath, "serve", "--service"],
+          };
+        }
+      }
+      endpoint = await this.service.ensure(ensureOptions);
     } catch (error) {
       const message = getErrorMessage(error);
       if (isNotInstalledError(error)) {
@@ -262,6 +278,7 @@ export class OpenCodeBridge {
     });
 
     this.triageLockedSessions.add(session.id);
+    this.triageOriginSessions.add(session.id);
 
     let unsubscribe: (() => void) | undefined;
     if (input.onUpdate) {
@@ -371,12 +388,15 @@ export class OpenCodeBridge {
   }
 
   async sendFollowUp(sessionId: string, text: string): Promise<void> {
+    const wasTriageSession = this.triageOriginSessions.delete(sessionId);
     await this.unlockTriageSession(sessionId);
     const client = await this.requireClient();
 
     await client.session.prompt({
       sessionID: sessionId,
-      text,
+      text: wasTriageSession
+        ? `${buildPostTriagePromptInstruction()}\n\n${text}`
+        : text,
     });
   }
 
@@ -417,6 +437,9 @@ export class OpenCodeBridge {
       if (msg.type === "user") {
         const metadata = msg.metadata as Record<string, unknown> | undefined;
         nextAssistantIsTriage = metadata?.tuxSelectKind === "triage";
+        if (nextAssistantIsTriage) {
+          this.triageOriginSessions.add(sessionId);
+        }
         const widgetMsg = mapMessageToWidget(msg);
         if (widgetMsg) {
           mapped.push(widgetMsg);
