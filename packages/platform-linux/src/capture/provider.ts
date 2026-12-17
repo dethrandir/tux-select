@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { parsePngDimensions } from "./crop.js";
+import { callScreenshotPortalViaDbus } from "./dbus-portal.js";
 import {
   CaptureError,
   toCaptureError,
@@ -341,7 +342,19 @@ function resolvePortalFileUri(uri: string): string {
 export async function captureViaScreenshotPortal(
   options: PortalScreenshotOptions = {},
 ): Promise<RawCaptureResult> {
-  const signal = await waitForPortalScreenshotSignal(options);
+  const signal = options.execFileImpl
+    ? await waitForPortalScreenshotSignal(options)
+    : await callScreenshotPortalViaDbus({
+        env: options.env,
+        timeoutMs: options.timeoutMs,
+        parentWindow: options.parentWindow,
+        interactive: false,
+        modal: false,
+      }).then((res) => ({
+        objectPath: "",
+        code: res.responseCode,
+        uri: res.uri,
+      }));
 
   if (signal.code === 1) {
     throw new CaptureError(

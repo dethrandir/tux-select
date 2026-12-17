@@ -8,7 +8,7 @@ Developed by **Bekir Efe Öztürk** · GitHub: [@dethrandir](https://github.com/
 
 ## ✨ Features
 
-- **Single-Shortcut Workflow (`Alt+Shift+Space`):** One global shortcut handles everything:
+- **Single-Shortcut Workflow (`Super+X`):** One ergonomic 2-key global shortcut handles everything:
   - **Drag to select:** Instantly freezes your screen for crisp region selection, then runs a fast read-only visual triage with a one-press `Tab` ghost suggestion.
   - **Type to skip:** Start typing right after triggering to dismiss the overlay and ask a text question immediately.
 - **Live OpenCode Agent & Permissions:** Streams responses, shows live thinking/tool/skill activity, and lets you approve or deny tool permissions inline.

@@ -8,7 +8,7 @@ Geliştirici: **Bekir Efe Öztürk** · GitHub: [@dethrandir](https://github.com
 
 ## ✨ Özellikler
 
-- **Tek Kısayol Akışı (`Alt+Shift+Space`):** Tek bir global kısayol ile tüm iş akışı:
+- **Tek Kısayol Akışı (`Super+X`):** İki tuşluk tek bir global kısayol ile tüm iş akışı:
   - **Sürükleyerek seç:** Ekranı anlık dondurarak net bölge seçimi yapar, ardından tek `Tab` tuşuyla kabul edilebilen hayalet önerili hızlı bir görsel ön analiz (triage) çalıştırır.
   - **Yazarak geç:** Kısayoldan hemen sonra yazmaya başlayarak ekran seçimini atlayıp doğrudan metin sorusu sorun.
 - **Canlı OpenCode Ajanı ve İzinler:** Yanıtları canlı aktarır, düşünme/araç/yetenek durumunu gösterir ve araç izinlerini kart içinden onaylamanıza veya reddetmenize olanak tanır.

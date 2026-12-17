@@ -46,7 +46,7 @@ export function createAppConfigSchema(homeDir?: string) {
   return z.object({
     version: z.literal(2).default(2),
     language: z.string().min(1).default("auto"),
-    shortcut: z.string().min(1).default("Alt+Shift+Space"),
+    shortcut: z.string().min(1).default("Super+X"),
     autostart: z.boolean().default(true),
     onboardingCompleted: z.boolean().default(false),
     theme: ThemeConfigSchema.default({

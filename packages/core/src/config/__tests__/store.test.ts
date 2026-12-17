@@ -28,7 +28,7 @@ describe("ConfigStore", () => {
     const config = await store.load();
     expect(config.version).toBe(2);
     expect(config.language).toBe("auto");
-    expect(config.shortcut).toBe("Alt+Shift+Space");
+    expect(config.shortcut).toBe("Super+X");
     expect(config.autostart).toBe(true);
     expect(config.onboardingCompleted).toBe(false);
     expect(config.theme.mode).toBe("system");
