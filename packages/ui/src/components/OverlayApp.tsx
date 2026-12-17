@@ -61,6 +61,7 @@ export function OverlayApp() {
   const bridge = getBridge();
 
   const [mode, setMode] = useState<"select" | "widget">("select");
+  const [windowMode, setWindowMode] = useState<"shaped" | "compact">("shaped");
   const [workArea, setWorkArea] = useState<LogicalRect>(getDefaultWorkArea);
   const [language, setLanguage] = useState("en");
   const [frozenFrameDataUrl, setFrozenFrameDataUrl] = useState<string | null>(
@@ -101,6 +102,7 @@ export function OverlayApp() {
     setInitGeneration((g) => g + 1);
 
     setLanguage(payload.language || "en");
+    setWindowMode(payload.windowMode ?? "shaped");
     setWorkArea(payload.workArea);
     setVoice(payload.voice);
     setMode(payload.mode);
@@ -180,7 +182,7 @@ export function OverlayApp() {
   }, []);
 
   useEffect(() => {
-    applyThemeTokens("dark", 0.78);
+    applyThemeTokens("dark", 0.88);
     if (!bridge) {
       return;
     }
@@ -353,6 +355,7 @@ export function OverlayApp() {
   return (
     <FloatingWidget
       key={initGeneration}
+      windowMode={windowMode}
       workArea={workArea}
       anchor={anchor}
       selectionRect={selectionRect}

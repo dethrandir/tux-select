@@ -38,7 +38,7 @@ function createBrowserFallbackConfig(): AppConfig {
     onboardingCompleted: false,
     theme: {
       mode: "system",
-      glassOpacity: 0.78,
+      glassOpacity: 0.88,
     },
     capture: {
       freezeOnTrigger: true,

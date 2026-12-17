@@ -59,7 +59,7 @@ export function OnboardingCard() {
   }, [bridge]);
 
   useEffect(() => {
-    applyUiTheme("system", 0.78);
+    applyUiTheme("system", 0.88);
     if (!bridge) {
       return;
     }

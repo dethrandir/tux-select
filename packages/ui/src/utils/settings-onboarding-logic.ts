@@ -83,7 +83,7 @@ export function applyUiTheme(
 /** Clamps glass opacity to the schema-supported `[0.1, 1]` range. */
 export function clampGlassOpacity(value: number): number {
   if (!Number.isFinite(value)) {
-    return 0.78;
+    return 0.88;
   }
   return Math.round(Math.min(1, Math.max(0.1, value)) * 100) / 100;
 }

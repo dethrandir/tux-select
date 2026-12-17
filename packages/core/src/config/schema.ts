@@ -12,7 +12,7 @@ export const OpenCodeModelSchema = z.object({
 
 export const ThemeConfigSchema = z.object({
   mode: ThemeModeSchema.default("system"),
-  glassOpacity: z.number().min(0.1).max(1).default(0.78),
+  glassOpacity: z.number().min(0.1).max(1).default(0.88),
 });
 
 export const CaptureConfigSchema = z.object({
@@ -51,7 +51,7 @@ export function createAppConfigSchema(homeDir?: string) {
     onboardingCompleted: z.boolean().default(false),
     theme: ThemeConfigSchema.default({
       mode: "system",
-      glassOpacity: 0.78,
+      glassOpacity: 0.88,
     }),
     capture: CaptureConfigSchema.default({
       freezeOnTrigger: true,

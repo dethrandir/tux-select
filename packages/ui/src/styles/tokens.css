@@ -1,20 +1,23 @@
 :root,
 [data-theme="dark"] {
-  --glass-opacity: 0.78;
-  --glass-bg: rgba(18, 20, 27, var(--glass-opacity));
-  --glass-bg-elevated: rgba(27, 30, 40, min(0.92, calc(var(--glass-opacity) + 0.08)));
-  --glass-bg-subtle: rgba(255, 255, 255, 0.06);
-  --glass-bg-user: rgba(108, 166, 255, 0.16);
-  --glass-border: rgba(255, 255, 255, 0.12);
-  --glass-border-strong: rgba(255, 255, 255, 0.2);
-  --glass-border-user: rgba(108, 166, 255, 0.3);
-  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --glass-opacity: 0.88;
+  --panel-bg: rgba(15, 18, 26, 0.92);
+  --glass-bg: rgba(15, 18, 26, var(--glass-opacity));
+  --glass-bg-elevated: rgba(21, 25, 36, min(0.96, calc(var(--glass-opacity) + 0.06)));
+  --glass-bg-subtle: rgba(255, 255, 255, 0.08);
+  --glass-bg-user: rgba(28, 46, 78, min(0.96, calc(var(--glass-opacity) + 0.06)));
+  --glass-bg-danger: rgba(54, 20, 26, min(0.96, calc(var(--glass-opacity) + 0.06)));
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --glass-border-strong: rgba(255, 255, 255, 0.22);
+  --glass-border-user: rgba(115, 173, 255, 0.42);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.1);
   --glass-blur: blur(22px) saturate(145%);
 
-  --text-primary: #f2f4f8;
-  --text-secondary: #a1a9ba;
-  --text-muted: #70788a;
-  --text-ghost: rgba(242, 244, 248, 0.36);
+  --text-primary: #f4f7fc;
+  --text-secondary: #b8c0d2;
+  --text-muted: #848da2;
+  --text-ghost: rgba(244, 247, 252, 0.44);
+  --text-contrast-shadow: 0 1px 1px rgba(0, 0, 0, 0.28);
 
   --accent: #73adff;
   --accent-strong: #4e95ff;
@@ -37,21 +40,24 @@
 }
 
 [data-theme="light"] {
-  --glass-opacity: 0.78;
+  --glass-opacity: 0.88;
+  --panel-bg: rgba(248, 250, 253, 0.93);
   --glass-bg: rgba(248, 250, 253, var(--glass-opacity));
-  --glass-bg-elevated: rgba(255, 255, 255, min(0.94, calc(var(--glass-opacity) + 0.1)));
-  --glass-bg-subtle: rgba(15, 23, 42, 0.05);
-  --glass-bg-user: rgba(37, 99, 235, 0.11);
-  --glass-border: rgba(15, 23, 42, 0.11);
-  --glass-border-strong: rgba(15, 23, 42, 0.2);
-  --glass-border-user: rgba(37, 99, 235, 0.24);
-  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --glass-bg-elevated: rgba(255, 255, 255, min(0.97, calc(var(--glass-opacity) + 0.07)));
+  --glass-bg-subtle: rgba(15, 23, 42, 0.06);
+  --glass-bg-user: rgba(226, 238, 255, min(0.97, calc(var(--glass-opacity) + 0.07)));
+  --glass-bg-danger: rgba(254, 236, 238, min(0.97, calc(var(--glass-opacity) + 0.07)));
+  --glass-border: rgba(15, 23, 42, 0.14);
+  --glass-border-strong: rgba(15, 23, 42, 0.24);
+  --glass-border-user: rgba(37, 99, 235, 0.34);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
   --glass-blur: blur(22px) saturate(145%);
 
-  --text-primary: #111827;
-  --text-secondary: #4b5563;
-  --text-muted: #6b7280;
-  --text-ghost: rgba(17, 24, 39, 0.38);
+  --text-primary: #0f172a;
+  --text-secondary: #374151;
+  --text-muted: #64748b;
+  --text-ghost: rgba(15, 23, 42, 0.44);
+  --text-contrast-shadow: none;
 
   --accent: #2563eb;
   --accent-strong: #1d4ed8;
@@ -230,6 +236,26 @@ body,
   pointer-events: auto;
 }
 
+.ts-widget-stack.is-compact {
+  position: relative;
+  margin: 12px;
+  width: 420px;
+  max-width: calc(100vw - 24px);
+}
+
+.ts-widget-stack.is-compact .ts-widget-grip {
+  -webkit-app-region: drag;
+}
+
+.ts-widget-stack.is-compact .ts-widget-micro-actions,
+.ts-widget-stack.is-compact .ts-widget-micro-actions button {
+  -webkit-app-region: no-drag;
+}
+
+.ts-widget-stack.is-compact .ts-bubble-stream {
+  max-height: min(440px, calc(var(--work-area-height, 800px) * 0.58));
+}
+
 .ts-widget-grip-row {
   display: flex;
   align-items: center;
@@ -368,6 +394,7 @@ body,
   box-shadow: var(--glass-highlight), var(--shadow-float);
   backdrop-filter: var(--glass-blur);
   color: var(--text-primary);
+  text-shadow: var(--text-contrast-shadow);
   font-size: 13.5px;
   line-height: 1.5;
   user-select: text;
@@ -388,8 +415,8 @@ body,
 }
 
 .ts-bubble-error {
-  border-color: rgba(248, 113, 113, 0.35);
-  background: var(--danger-soft);
+  border-color: rgba(248, 113, 113, 0.45);
+  background: var(--glass-bg-danger);
   color: var(--text-primary);
   font-size: 12.5px;
 }
@@ -836,7 +863,7 @@ body,
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-bubble);
-  background: var(--glass-bg-elevated);
+  background: var(--panel-bg);
   border: 1px solid var(--glass-border-strong);
   box-shadow: var(--glass-highlight), var(--shadow-float);
   backdrop-filter: var(--glass-blur);

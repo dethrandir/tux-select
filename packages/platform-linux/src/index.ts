@@ -60,3 +60,9 @@ export {
   ShapeSyncController,
   type ShapeTarget,
 } from "./overlay-window/shape-sync.js";
+export {
+  acceleratorToXdgTrigger,
+  createDbusGlobalShortcutsSession,
+  type DbusGlobalShortcutsHandle,
+  type DbusGlobalShortcutsOptions,
+} from "./shortcuts/dbus-global-shortcuts.js";

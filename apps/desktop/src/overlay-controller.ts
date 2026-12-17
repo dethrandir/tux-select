@@ -35,6 +35,7 @@ export interface OverlayWindowAdapter {
   beginDrag(): void;
   endDrag(rect: LogicalRect): void;
   getWorkArea(): LogicalRect;
+  getWindowMode?(): "shaped" | "compact";
   getScaleFactor(): number;
   getResolvedTheme(mode: "system" | "dark" | "light"): "dark" | "light";
   hideForCapture?(): Promise<void> | void;
@@ -388,6 +389,7 @@ export class OverlayController {
 
     const payload: OverlayInitPayload = {
       mode: "select",
+      windowMode: this.deps.window.getWindowMode?.() ?? "shaped",
       workArea: this.deps.window.getWorkArea(),
       language: resolveAppLanguage(config.language),
       theme: this.buildThemeState(config),
@@ -732,6 +734,7 @@ export class OverlayController {
 
     const payload: OverlayInitPayload = {
       mode: "widget",
+      windowMode: this.deps.window.getWindowMode?.() ?? "shaped",
       workArea: this.deps.window.getWorkArea(),
       language: resolveAppLanguage(config.language),
       theme: this.buildThemeState(config),

@@ -46,6 +46,7 @@ export interface OverlayVoiceState {
 
 export interface OverlayInitPayload {
   mode: "select" | "widget";
+  windowMode?: "shaped" | "compact";
   workArea: LogicalRect;
   language: string;
   theme: OverlayThemeState;

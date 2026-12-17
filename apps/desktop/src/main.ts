@@ -307,6 +307,8 @@ async function startDaemon(): Promise<void> {
   let onboardingWin: BrowserWindow | null = null;
   let shapeSync: ShapeSyncController | null = null;
   let currentOverlayDisplay: Electron.Display | null = null;
+  let overlayCompactActive = false;
+  let lastCompactSize: { width: number; height: number } | null = null;
   let trayController: TrayController | null = null;
   let shortcutManager: ShortcutManager | null = null;
   let ipcServer: IpcSocketServer | null = null;
@@ -370,6 +372,7 @@ async function startDaemon(): Promise<void> {
       height: 540,
       frame: false,
       transparent: true,
+      backgroundColor: "#00000000",
       resizable: false,
       skipTaskbar: false,
       icon: APP_ICON_PATH,
@@ -400,6 +403,7 @@ async function startDaemon(): Promise<void> {
       height: 430,
       frame: false,
       transparent: true,
+      backgroundColor: "#00000000",
       resizable: false,
       skipTaskbar: false,
       icon: APP_ICON_PATH,
@@ -427,9 +431,22 @@ async function startDaemon(): Promise<void> {
       currentOverlayDisplay = display;
       const { workArea } = display;
 
+      const isWayland = environment.sessionType === "wayland";
+      const COMPACT_DEFAULT_WIDTH = 444;
+      const COMPACT_DEFAULT_HEIGHT = 240;
+
       if (overlayWin && !overlayWin.isDestroyed()) {
         if (payload.mode === "select") {
-          shapeSync?.resetFullSurface();
+          if (isWayland && overlayCompactActive) {
+            overlayWin.hide();
+            overlayWin.setResizable(true);
+            overlayWin.setSize(workArea.width, workArea.height);
+            overlayWin.setResizable(false);
+            overlayCompactActive = false;
+            lastCompactSize = null;
+          } else {
+            shapeSync?.resetFullSurface();
+          }
         }
         overlayWin.show();
         overlayWin.focus();
@@ -437,18 +454,24 @@ async function startDaemon(): Promise<void> {
         return;
       }
 
-      const isWayland = environment.sessionType === "wayland";
+      const startCompact = isWayland && payload.mode === "widget";
+      const initialWidth = startCompact ? COMPACT_DEFAULT_WIDTH : workArea.width;
+      const initialHeight = startCompact
+        ? COMPACT_DEFAULT_HEIGHT
+        : workArea.height;
+
       const win = new BrowserWindow({
         ...(isWayland ? {} : { x: workArea.x, y: workArea.y }),
-        width: workArea.width,
-        height: workArea.height,
+        width: initialWidth,
+        height: initialHeight,
         frame: false,
         transparent: true,
+        backgroundColor: "#00000000",
         alwaysOnTop: true,
         skipTaskbar: true,
         hasShadow: false,
         resizable: false,
-        movable: false,
+        movable: true,
         focusable: true,
         show: false,
         icon: APP_ICON_PATH,
@@ -466,6 +489,10 @@ async function startDaemon(): Promise<void> {
       }
 
       overlayWin = win;
+      overlayCompactActive = startCompact;
+      lastCompactSize = startCompact
+        ? { width: initialWidth, height: initialHeight }
+        : null;
       shapeSync = new ShapeSyncController({
         setShape: (rects) => {
           if (!win.isDestroyed()) {
@@ -479,6 +506,8 @@ async function startDaemon(): Promise<void> {
           overlayWin = null;
           shapeSync = null;
           currentOverlayDisplay = null;
+          overlayCompactActive = false;
+          lastCompactSize = null;
         }
       });
 
@@ -512,7 +541,7 @@ async function startDaemon(): Promise<void> {
                 isWayland,
               );
               currentOverlayDisplay = actualDisplay;
-              if (!win.isDestroyed()) {
+              if (!win.isDestroyed() && !overlayCompactActive) {
                 const targetW = actualDisplay.workArea.width;
                 const targetH = actualDisplay.workArea.height;
                 const currentBounds = win.getBounds();
@@ -572,21 +601,75 @@ async function startDaemon(): Promise<void> {
       overlayWin = null;
       shapeSync = null;
       currentOverlayDisplay = null;
+      overlayCompactActive = false;
+      lastCompactSize = null;
       if (win && !win.isDestroyed()) {
         win.destroy();
       }
     },
 
     updateShape(rect: LogicalRect): void {
+      if (environment.sessionType === "wayland") {
+        const win = overlayWin;
+        if (!win || win.isDestroyed()) {
+          return;
+        }
+        const display = currentOverlayDisplay ?? getActiveDisplay();
+        const pad = 24;
+        const targetW = Math.min(
+          display.workArea.width,
+          Math.max(320, Math.ceil(rect.width) + pad),
+        );
+        const targetH = Math.min(
+          display.workArea.height,
+          Math.max(120, Math.ceil(rect.height) + pad),
+        );
+
+        if (!overlayCompactActive) {
+          // Transitioning from full-screen selection to compact floating widget:
+          // hide -> resize -> show recreates the Wayland xdg_toplevel so KWin/Mutter
+          // shrinks wl_surface.set_input_region to the card bounds and places it cleanly.
+          overlayCompactActive = true;
+          lastCompactSize = { width: targetW, height: targetH };
+          win.hide();
+          win.setResizable(true);
+          win.setSize(targetW, targetH);
+          win.setResizable(false);
+          win.show();
+          win.focus();
+          return;
+        }
+
+        if (
+          lastCompactSize?.width === targetW &&
+          lastCompactSize?.height === targetH
+        ) {
+          return;
+        }
+        lastCompactSize = { width: targetW, height: targetH };
+        win.setResizable(true);
+        win.setSize(targetW, targetH);
+        win.setResizable(false);
+        return;
+      }
+
       shapeSync?.applyWidgetRect(rect);
     },
 
     beginDrag(): void {
-      shapeSync?.beginDrag();
+      if (environment.sessionType !== "wayland") {
+        shapeSync?.beginDrag();
+      }
     },
 
     endDrag(rect: LogicalRect): void {
-      shapeSync?.endDrag(rect);
+      if (environment.sessionType !== "wayland") {
+        shapeSync?.endDrag(rect);
+      }
+    },
+
+    getWindowMode(): "shaped" | "compact" {
+      return environment.sessionType === "wayland" ? "compact" : "shaped";
     },
 
     getWorkArea(): LogicalRect {
@@ -768,7 +851,7 @@ async function startDaemon(): Promise<void> {
         });
       }
       if (patch.shortcut !== undefined) {
-        shortcutManager?.register(updated.shortcut);
+        await shortcutManager?.register(updated.shortcut, { forceRebind: true });
       }
       if (patch.language !== undefined) {
         trayController?.update({ language: updated.language });
@@ -890,7 +973,7 @@ async function startDaemon(): Promise<void> {
     environment,
     onTrigger: safeTrigger,
   });
-  shortcutManager.register(initialConfig.shortcut);
+  await shortcutManager.register(initialConfig.shortcut);
 
   ipcServer = await createIpcSocketServer(getSocketPath(), (cmd) => {
     if (cmd === "trigger") {
@@ -909,7 +992,7 @@ async function startDaemon(): Promise<void> {
   });
 
   const cleanup = async () => {
-    shortcutManager?.unregisterAll();
+    await shortcutManager?.unregisterAll().catch(() => {});
     trayController?.destroy();
     await ipcServer?.close().catch(() => {});
   };

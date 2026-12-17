@@ -4,6 +4,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
 } from "react";
 import type {
   AgentActivity,
@@ -26,6 +27,7 @@ import { PromptBar } from "./PromptBar.js";
 import { computeWidgetShapeRect } from "../utils/ui-logic.js";
 
 export interface FloatingWidgetProps {
+  windowMode?: "shaped" | "compact";
   workArea: LogicalRect;
   anchor: LogicalRect | LogicalPoint;
   selectionRect?: LogicalRect;
@@ -85,6 +87,7 @@ function clampPointToWorkArea(
 }
 
 export function FloatingWidget({
+  windowMode = "shaped",
   workArea,
   anchor,
   selectionRect,
@@ -131,10 +134,21 @@ export function FloatingWidget({
   const [cancelVoiceSignal, setCancelVoiceSignal] = useState(0);
   const [localVoiceError, setLocalVoiceError] = useState<string | null>(null);
 
+  const isCompactWindow = windowMode === "compact";
+
   const emitShape = useCallback(
     (overridePos?: LogicalPoint) => {
       const el = widgetRef.current;
       if (!el) {
+        return;
+      }
+      if (isCompactWindow) {
+        onUpdateShape({
+          x: 0,
+          y: 0,
+          width: Math.ceil(el.offsetWidth || DEFAULT_WIDGET_WIDTH),
+          height: Math.ceil(el.offsetHeight || DEFAULT_WIDGET_HEIGHT),
+        });
         return;
       }
       const pos = overridePos ?? positionRef.current;
@@ -149,12 +163,12 @@ export function FloatingWidget({
         }),
       );
     },
-    [onUpdateShape],
+    [isCompactWindow, onUpdateShape],
   );
 
   // Re-anchor cleanly before user drags if anchor/workArea changes.
   useEffect(() => {
-    if (hasDraggedRef.current) {
+    if (isCompactWindow || hasDraggedRef.current) {
       return;
     }
     const el = widgetRef.current;
@@ -186,6 +200,10 @@ export function FloatingWidget({
       if (isDraggingRef.current) {
         return;
       }
+      if (isCompactWindow) {
+        emitShape();
+        return;
+      }
       const clamped = clampPointToWorkArea(
         positionRef.current,
         {
@@ -209,7 +227,7 @@ export function FloatingWidget({
     return () => {
       observer.disconnect();
     };
-  }, [emitShape, workArea]);
+  }, [emitShape, isCompactWindow, workArea]);
 
   // Auto-scroll message stream when bubbles grow or stream.
   useEffect(() => {
@@ -240,7 +258,7 @@ export function FloatingWidget({
   }, [onDismiss, voiceStatus]);
 
   const handleGripMouseDown = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (event.button !== 0) {
+    if (isCompactWindow || event.button !== 0) {
       return;
     }
     event.preventDefault();
@@ -308,11 +326,17 @@ export function FloatingWidget({
     activity.phase !== "idle" ||
     Boolean(displayError);
 
+  const compactStyle: CSSProperties = {
+    "--work-area-height": `${Math.max(480, Math.round(workArea.height))}px`,
+  } as CSSProperties;
+
   return (
     <div
       ref={widgetRef}
-      className="ts-widget-stack"
-      style={{ left: position.x, top: position.y }}
+      className={`ts-widget-stack${isCompactWindow ? " is-compact" : ""}`}
+      style={
+        isCompactWindow ? compactStyle : { left: position.x, top: position.y }
+      }
     >
       <div className="ts-widget-grip-row">
         <div
