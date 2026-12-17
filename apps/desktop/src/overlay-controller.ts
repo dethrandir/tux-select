@@ -117,6 +117,8 @@ export class OverlayController {
   private triageUnlockPending = false;
   private triageTextBuffer = "";
   private autoListenPending = false;
+  private overlayMode: "closed" | "select" | "widget" = "closed";
+  private capturingForExistingWidget = false;
   private operationGeneration = 0;
 
   constructor(deps: OverlayControllerDeps) {
@@ -181,6 +183,8 @@ export class OverlayController {
     this.triageUnlockPending = false;
     this.triageTextBuffer = "";
     this.autoListenPending = false;
+    this.capturingForExistingWidget = false;
+    this.overlayMode = "closed";
     this.latestInitPayload = null;
 
     if (options.closeWindow && this.deps.window.isOpen()) {
@@ -315,6 +319,7 @@ export class OverlayController {
         void this.deps.bridge.interrupt(sessionId).catch(() => {});
         return;
       }
+      this.pendingPngBase64 = null;
       this.activeSessionId = sessionId;
       this.lastSessionId = sessionId;
       this.deps.onStateChange?.({ lastSessionId: this.lastSessionId });
@@ -343,14 +348,98 @@ export class OverlayController {
   }
 
   /**
-   * Triggers a fresh selection overlay, interrupting any open active session
-   * and closing any open overlay window prior to capturing the screen.
+   * Triggers region selection. If the floating widget is already open, preserves
+   * the active session and captures a fresh screenshot to attach to the existing
+   * conversation instead of resetting it.
    */
   async trigger(): Promise<void> {
+    const attachToExistingWidget =
+      this.deps.window.isOpen() && this.overlayMode === "widget";
+
+    if (attachToExistingWidget) {
+      this.capturingForExistingWidget = true;
+      this.overlayMode = "select";
+      this.currentFrame = null;
+      const gen = this.operationGeneration;
+      const config = await this.deps.configStore.load();
+      if (gen !== this.operationGeneration) {
+        return;
+      }
+
+      let capturedRawFrame: CaptureFrame | null = null;
+      let frozenFrameDataUrl: string | null = null;
+      const deferFrameAlignment = Boolean(this.deps.window.alignCapturedFrame);
+
+      if (config.capture.freezeOnTrigger) {
+        await this.deps.window.hideForCapture?.();
+        if (gen !== this.operationGeneration) {
+          return;
+        }
+        try {
+          const frame = await this.captureScreen(config);
+          if (gen !== this.operationGeneration) {
+            return;
+          }
+          capturedRawFrame = frame;
+          this.currentFrame = frame;
+          if (!deferFrameAlignment) {
+            frozenFrameDataUrl = `data:image/png;base64,${frame.pngBuffer.toString("base64")}`;
+          }
+        } catch {
+          if (gen !== this.operationGeneration) {
+            return;
+          }
+          capturedRawFrame = null;
+          this.currentFrame = null;
+          frozenFrameDataUrl = null;
+        }
+      }
+
+      if (gen !== this.operationGeneration) {
+        return;
+      }
+
+      const payload: OverlayInitPayload = {
+        mode: "select",
+        windowMode: this.deps.window.getWindowMode?.() ?? "shaped",
+        preserveSession: true,
+        workArea: this.deps.window.getWorkArea(),
+        language: resolveAppLanguage(config.language),
+        theme: this.buildThemeState(config),
+        voice: this.buildVoiceState(config),
+        frozenFrameDataUrl,
+      };
+
+      this.latestInitPayload = payload;
+      await this.deps.window.open(payload);
+      if (gen !== this.operationGeneration) {
+        return;
+      }
+
+      if (capturedRawFrame && this.deps.window.alignCapturedFrame) {
+        const aligned = await this.deps.window.alignCapturedFrame(
+          capturedRawFrame,
+        );
+        if (gen !== this.operationGeneration) {
+          return;
+        }
+        this.currentFrame = aligned.frame;
+        const updatedPayload: OverlayInitPayload = {
+          ...payload,
+          workArea: aligned.workArea,
+          frozenFrameDataUrl: `data:image/png;base64,${aligned.frame.pngBuffer.toString("base64")}`,
+        };
+        this.latestInitPayload = updatedPayload;
+        this.deps.window.sendInit(updatedPayload);
+      }
+      return;
+    }
+
     this.resetTransientSessionState({
       interruptActive: Boolean(this.activeSessionId),
       closeWindow: this.deps.window.isOpen(),
     });
+    this.overlayMode = "select";
     const gen = this.operationGeneration;
 
     const config = await this.deps.configStore.load();
@@ -426,6 +515,10 @@ export class OverlayController {
 
   /** Handles completion of a drag-selected screen region. */
   async regionSelected(rect: LogicalRect): Promise<void> {
+    const attachingToExisting = this.capturingForExistingWidget;
+    this.capturingForExistingWidget = false;
+    this.overlayMode = "widget";
+
     const gen = this.operationGeneration;
     const config = await this.deps.configStore.load();
     if (gen !== this.operationGeneration) {
@@ -484,6 +577,12 @@ export class OverlayController {
         return;
       }
 
+      // When adding a screenshot to an already-open widget, keep the existing
+      // conversation intact and attach the PNG to the user's next message.
+      if (attachingToExisting) {
+        return;
+      }
+
       await this.startTriageWithPng(pngBase64, config, gen);
     } catch (error) {
       if (gen !== this.operationGeneration) {
@@ -500,7 +599,15 @@ export class OverlayController {
 
   /** Switches from selection overlay directly into text-prompt widget mode. */
   async typeToSkip(initialText: string, cursor?: LogicalPoint): Promise<void> {
+    const attachingToExisting = this.capturingForExistingWidget;
+    this.capturingForExistingWidget = false;
+    this.overlayMode = "widget";
     this.currentFrame = null;
+
+    if (attachingToExisting) {
+      return;
+    }
+
     this.pendingPngBase64 = null;
     this.autoListenPending = false;
     this.inTriageTurn = false;
@@ -575,7 +682,17 @@ export class OverlayController {
 
       this.inTriageTurn = false;
       this.triageUnlockPending = false;
-      await this.deps.bridge.sendFollowUp(this.activeSessionId, trimmed);
+      const attachedPng = this.pendingPngBase64 ?? undefined;
+      this.pendingPngBase64 = null;
+      if (attachedPng) {
+        await this.deps.bridge.sendFollowUp(
+          this.activeSessionId,
+          trimmed,
+          attachedPng,
+        );
+      } else {
+        await this.deps.bridge.sendFollowUp(this.activeSessionId, trimmed);
+      }
     } catch (error) {
       if (gen !== this.operationGeneration) {
         return;
@@ -603,7 +720,11 @@ export class OverlayController {
     });
 
     const decision = finalizeAutoListen({ cancelled: true, transcript: "" });
-    if (decision.action === "fallback_triage" && this.pendingPngBase64) {
+    if (
+      decision.action === "fallback_triage" &&
+      this.pendingPngBase64 &&
+      !this.activeSessionId
+    ) {
       const pngBase64 = this.pendingPngBase64;
       const config = await this.deps.configStore.load();
       if (gen !== this.operationGeneration) {
@@ -731,6 +852,7 @@ export class OverlayController {
     this.activeSessionId = targetSessionId;
     this.lastSessionId = targetSessionId;
     this.inTriageTurn = false;
+    this.overlayMode = "widget";
 
     const payload: OverlayInitPayload = {
       mode: "widget",
@@ -773,6 +895,25 @@ export class OverlayController {
 
   /** Dismisses the overlay window, interrupts any active turn, and preserves lastSessionId. */
   dismiss(): void {
+    // Pressing Esc while selecting an extra screenshot for an open widget returns
+    // cleanly to the existing widget instead of destroying the active session.
+    if (this.capturingForExistingWidget && this.deps.window.isOpen()) {
+      this.capturingForExistingWidget = false;
+      this.overlayMode = "widget";
+      this.currentFrame = null;
+      if (this.latestInitPayload) {
+        const restored: OverlayInitPayload = {
+          ...this.latestInitPayload,
+          mode: "widget",
+          preserveSession: true,
+          frozenFrameDataUrl: null,
+        };
+        this.latestInitPayload = restored;
+        this.deps.window.sendInit(restored);
+      }
+      return;
+    }
+
     this.resetTransientSessionState({
       interruptActive: true,
       closeWindow: true,

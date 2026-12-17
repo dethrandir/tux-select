@@ -47,6 +47,8 @@ export interface OverlayVoiceState {
 export interface OverlayInitPayload {
   mode: "select" | "widget";
   windowMode?: "shaped" | "compact";
+  /** When true, switches view mode while preserving active widget conversation state. */
+  preserveSession?: boolean;
   workArea: LogicalRect;
   language: string;
   theme: OverlayThemeState;

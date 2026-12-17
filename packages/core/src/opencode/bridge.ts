@@ -387,7 +387,11 @@ export class OpenCodeBridge {
     this.triageLockedSessions.delete(sessionId);
   }
 
-  async sendFollowUp(sessionId: string, text: string): Promise<void> {
+  async sendFollowUp(
+    sessionId: string,
+    text: string,
+    pngBase64?: string,
+  ): Promise<void> {
     const wasTriageSession = this.triageOriginSessions.delete(sessionId);
     await this.unlockTriageSession(sessionId);
     const client = await this.requireClient();
@@ -397,6 +401,17 @@ export class OpenCodeBridge {
       text: wasTriageSession
         ? `${buildPostTriagePromptInstruction()}\n\n${text}`
         : text,
+      ...(pngBase64
+        ? {
+            files: [
+              {
+                uri: toPngDataUri(pngBase64),
+                source: { type: "inline" as const },
+                name: "selection.png",
+              },
+            ],
+          }
+        : {}),
     });
   }
 

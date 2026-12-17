@@ -26,9 +26,11 @@ import {
   CaptureError,
   createIpcSocketServer,
   createScreenCaptureProvider,
+  createWaylandKeepAboveHelper,
   cropLogicalRegion,
   detectLinuxEnvironment,
   ensureDesktopEntry,
+  FLOATING_WIDGET_WINDOW_TITLE,
   getSocketPath,
   type IpcSocketServer,
   type LogicalPoint,
@@ -312,6 +314,10 @@ async function startDaemon(): Promise<void> {
   let trayController: TrayController | null = null;
   let shortcutManager: ShortcutManager | null = null;
   let ipcServer: IpcSocketServer | null = null;
+  const keepAboveHelper = createWaylandKeepAboveHelper({
+    environment,
+    log: (msg) => console.info(msg),
+  });
 
   const baseCaptureProvider = createScreenCaptureProvider({
     environment,
@@ -450,7 +456,30 @@ async function startDaemon(): Promise<void> {
         }
         overlayWin.show();
         overlayWin.focus();
-        overlayWin.webContents.send(IPC_CHANNELS.overlayInit, payload);
+        if (isWayland && payload.mode === "select") {
+          const actualDisplay = await resolveActualWaylandDisplay(
+            overlayWin,
+            display,
+            isWayland,
+          );
+          currentOverlayDisplay = actualDisplay;
+          if (!overlayWin.isDestroyed() && !overlayCompactActive) {
+            const targetW = actualDisplay.workArea.width;
+            const targetH = actualDisplay.workArea.height;
+            const currentBounds = overlayWin.getBounds();
+            if (
+              currentBounds.width !== targetW ||
+              currentBounds.height !== targetH
+            ) {
+              overlayWin.setResizable(true);
+              overlayWin.setSize(targetW, targetH);
+              overlayWin.setResizable(false);
+            }
+          }
+        }
+        if (overlayWin && !overlayWin.isDestroyed()) {
+          overlayWin.webContents.send(IPC_CHANNELS.overlayInit, payload);
+        }
         return;
       }
 
@@ -462,6 +491,7 @@ async function startDaemon(): Promise<void> {
 
       const win = new BrowserWindow({
         ...(isWayland ? {} : { x: workArea.x, y: workArea.y }),
+        title: FLOATING_WIDGET_WINDOW_TITLE,
         width: initialWidth,
         height: initialHeight,
         frame: false,
@@ -484,6 +514,9 @@ async function startDaemon(): Promise<void> {
       });
 
       win.setAlwaysOnTop(true, "screen-saver");
+      win.on("page-title-updated", (event) => {
+        event.preventDefault();
+      });
       if (typeof win.setVisibleOnAllWorkspaces === "function") {
         win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
       }
@@ -637,6 +670,7 @@ async function startDaemon(): Promise<void> {
           win.setResizable(false);
           win.show();
           win.focus();
+          void keepAboveHelper.ensurePinned();
           return;
         }
 
@@ -696,6 +730,7 @@ async function startDaemon(): Promise<void> {
     },
 
     async hideForCapture(): Promise<void> {
+      currentOverlayDisplay = null;
       if (overlayWin && !overlayWin.isDestroyed()) {
         overlayWin.hide();
         await new Promise((resolve) => setTimeout(resolve, 60));
@@ -968,12 +1003,7 @@ async function startDaemon(): Promise<void> {
     },
   });
 
-  shortcutManager = createShortcutManager({
-    globalShortcut,
-    environment,
-    onTrigger: safeTrigger,
-  });
-  await shortcutManager.register(initialConfig.shortcut);
+  await keepAboveHelper.ensurePinned();
 
   ipcServer = await createIpcSocketServer(getSocketPath(), (cmd) => {
     if (cmd === "trigger") {
@@ -981,6 +1011,17 @@ async function startDaemon(): Promise<void> {
     } else if (cmd === "settings") {
       openSettingsWindow();
     }
+  });
+
+  shortcutManager = createShortcutManager({
+    globalShortcut,
+    environment,
+    onTrigger: safeTrigger,
+  });
+  // Register global shortcut asynchronously so a first-run KDE/GNOME portal
+  // confirmation dialog never blocks tray or IPC socket readiness.
+  void shortcutManager.register(initialConfig.shortcut).catch((err) => {
+    console.warn("[tux-select] Global shortcut registration error:", err);
   });
 
   app.on("second-instance", (_event, secondArgv) => {
@@ -993,6 +1034,7 @@ async function startDaemon(): Promise<void> {
 
   const cleanup = async () => {
     await shortcutManager?.unregisterAll().catch(() => {});
+    await keepAboveHelper.dispose().catch(() => {});
     trayController?.destroy();
     await ipcServer?.close().catch(() => {});
   };

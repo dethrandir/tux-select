@@ -1,45 +1,40 @@
 # Tux Select
 
-A lightweight Linux desktop AI overlay powered by **OpenCode** — select any region of your screen or start typing right away to inspect code, terminal errors, logs, and UI in a floating glassmorphic assistant.
+A Linux desktop AI overlay built on top of [OpenCode](https://opencode.ai). Trigger a global shortcut, drag over anything on screen (or start typing directly), and talk to your OpenCode agent inside a compact floating widget without leaving the window you are working in.
 
-Developed by **Bekir Efe Öztürk** · GitHub: [@dethrandir](https://github.com/dethrandir) · Email: `efeoztrk23@proton.me`
+## How It Works
 
----
+Tux Select runs as a background tray daemon (`tux-select`) and connects to your local OpenCode service.
 
-## ✨ Features
+- **`Super+X`** — Freeze the active monitor and drag a region. Tux Select crops the selection, runs a quick read-only summary with a suggested follow-up prompt, and opens a compact floating widget.
+- **Type immediately** — Start typing while the selection overlay is open to skip capture and ask a text question directly.
+- **Add another screenshot** — Press `Super+X` again while the widget is already open to capture another region and attach it to the next message in the same session. Press `Esc` during capture to return to the widget without closing the session.
+- **`Tab`** — Accept the suggested prompt in the input bar.
+- **`Esc`** — Cancel active voice recording or close the widget (and interrupt an in-flight turn).
+- **Handoff** — Click the terminal icon next to the input box to open the current session directly in OpenCode CLI or OpenCode Desktop and dismiss the widget.
 
-- **Single-Shortcut Workflow (`Super+X`):** One ergonomic 2-key global shortcut handles everything:
-  - **Drag to select:** Instantly freezes your screen for crisp region selection, then runs a fast read-only visual triage with a one-press `Tab` ghost suggestion.
-  - **Type to skip:** Start typing right after triggering to dismiss the overlay and ask a text question immediately.
-- **Live OpenCode Agent & Permissions:** Streams responses, shows live thinking/tool/skill activity, and lets you approve or deny tool permissions inline.
-- **One-Click OpenCode Handoff:** Hand the active session directly off to **OpenCode CLI** (in your terminal) or **OpenCode Desktop** to continue full-workspace work.
-- **Optional Voice Input:** OpenAI-compatible Speech-to-Text (`whisper-1` or local Whisper endpoints) with optional auto-listen right after region selection and keyring API key storage (`secret-tool` / `safeStorage`).
-- **Native Linux Tray & Wayland Support:** Runs as a lightweight system tray daemon with localized menus (English & Turkish), click-through floating cards (`wl_surface.set_input_region` / XShape), and `dark` / `light` / `system` themes.
+## Requirements
 
----
+- Linux desktop session (Wayland or X11)
+- Node.js 22+
+- OpenCode installed and authenticated:
 
-## 📦 Prerequisites
+```bash
+opencode --version
+opencode auth login
+```
 
-- **Node.js** `>= 22.0.0`
-- **OpenCode** installed and authenticated:
-  ```bash
-  # Verify OpenCode is installed and authenticated
-  opencode --version
-  opencode auth login
-  ```
-- **Linux Desktop:** Wayland (KDE Plasma 6, GNOME, Hyprland, Sway, COSMIC) or X11.
+## Installation
 
----
-
-## 🛠️ Installation
-
-Install globally via npm (automatically registers the desktop entry and enables XDG autostart on login; disable anytime with `tux-select autostart disable`):
+Install globally from npm:
 
 ```bash
 npm install -g tux-select
 ```
 
-Or run from source in this repository:
+Global installation registers the XDG `.desktop` entry and enables autostart on login (`tux-select autostart disable` turns it off).
+
+To build and link from source:
 
 ```bash
 git clone https://github.com/dethrandir/tux-select.git
@@ -49,48 +44,33 @@ npm run build
 npm link
 ```
 
-Verify your environment, portals, desktop entry, and OpenCode connection:
+Check your environment, XDG portals, and OpenCode connection:
 
 ```bash
 tux-select doctor
 ```
 
----
-
-## 🚀 Usage & CLI Commands
-
-Start the background tray daemon:
-
-```bash
-tux-select start
-```
-
-All CLI subcommands:
+## CLI
 
 | Command | Description |
 | --- | --- |
 | `tux-select` / `tux-select start` | Start the background tray daemon (no-op if already running) |
-| `tux-select trigger` | Open the selection overlay (starts daemon automatically if needed) |
-| `tux-select settings` | Open the Settings window |
+| `tux-select start --foreground` | Run the daemon attached to the current terminal |
+| `tux-select trigger` | Trigger capture (or attach a screenshot if the widget is open) |
+| `tux-select settings` | Open the settings window |
 | `tux-select autostart enable` | Enable XDG autostart on login |
 | `tux-select autostart disable` | Disable XDG autostart on login |
-| `tux-select doctor` | Print environment, XDG portal, `.desktop`, and OpenCode diagnostics |
+| `tux-select doctor` | Print session, portal, daemon, and OpenCode diagnostics |
 
-### Inside the Overlay
+Daemon logs are written to `~/.local/state/tux-select/daemon.log`.
 
-- **Drag** a region → visual triage + floating chat widget
-- **Type** immediately → skip capture and ask a text question
-- **`Tab`** → accept the suggested follow-up prompt
-- **`Esc`** → cancel voice recording or dismiss the widget (and interrupt the active turn)
-- **Terminal icon** → hand off the conversation to OpenCode CLI or OpenCode Desktop
+## Desktop & Compositor Notes
 
----
+### Global Shortcuts
 
-## ⌨️ Wayland Compositor Shortcuts (Sway / i3 / Hyprland)
+On desktops that expose `org.freedesktop.portal.GlobalShortcuts` (KDE Plasma 6, GNOME 48+, Hyprland with `xdg-desktop-portal-hyprland`), Tux Select binds `Super+X` directly over D-Bus.
 
-On desktops with `org.freedesktop.portal.GlobalShortcuts` (such as KDE Plasma 6 and recent GNOME/Hyprland setups), Tux Select registers its global shortcut automatically.
-
-If your compositor does not expose the GlobalShortcuts portal (e.g. **Sway**, **i3**, or minimal Wayland sessions), bind `tux-select trigger` in your compositor config:
+On compositors without the GlobalShortcuts portal (such as Sway or i3), bind `tux-select trigger` in your compositor config:
 
 ```text
 # Sway / i3 (~/.config/sway/config or ~/.config/i3/config)
@@ -102,15 +82,17 @@ bindsym $mod+x exec tux-select trigger
 bind = SUPER, X, exec, tux-select trigger
 ```
 
-Run `tux-select doctor` at any time to see whether `GlobalShortcuts` is available in your session.
+### Always-on-Top Floating Widget
 
----
+- **KDE Plasma 6 (Wayland):** Automatically keeps the floating widget above other windows via a lightweight runtime KWin script loaded while the daemon is running.
+- **Hyprland / Sway / X11:** Pins or marks the floating widget above other windows automatically.
+- **GNOME (Wayland):** Mutter does not allow client applications to request always-on-top on Wayland; you can still pin the widget manually from GNOME's window menu (`Alt+Space` -> Always on Top).
 
-## 🛡️ Ubuntu 24.04+ / AppArmor & Troubleshooting
+### Ubuntu 24.04+ / AppArmor
 
-On Ubuntu 24.04+/26.04 with `kernel.apparmor_restrict_unprivileged_userns=1`, `tux-select` automatically detects the restriction and passes `--no-sandbox` when launching its local-only Electron UI (so `npm install -g tux-select` works out of the box without root).
+On Ubuntu systems with `kernel.apparmor_restrict_unprivileged_userns=1`, Tux Select detects the restriction and launches its local Electron UI with `--no-sandbox` automatically so `npm install -g tux-select` works without root setup.
 
-If you prefer keeping Chromium's OS userns sandbox enabled, install an AppArmor profile for your Electron binary at `/etc/apparmor.d/tux-select` (and load it with `sudo apparmor_parser -r /etc/apparmor.d/tux-select`):
+If you prefer keeping Chromium's userns sandbox enabled, install an AppArmor profile for your Electron binary at `/etc/apparmor.d/tux-select` and reload it with `sudo apparmor_parser -r /etc/apparmor.d/tux-select`:
 
 ```apparmor
 abi <abi/4.0>,
@@ -122,33 +104,26 @@ profile "tux-select" "/path/to/node_modules/electron/dist/electron" flags=(uncon
 }
 ```
 
-Background daemon logs are written to `~/.local/state/tux-select/daemon.log`, or run `tux-select start --foreground` for live terminal output.
+## Voice Input (Optional)
 
----
+Voice transcription works with any OpenAI-compatible `/audio/transcriptions` endpoint (cloud or local Whisper). Configure the base URL, model, and optional API key in **Settings -> Voice**. API keys are stored in the system keyring (`secret-tool` / Electron `safeStorage`), never in plain-text config.
 
-## 📁 Project Structure
+## Project Structure
 
 ```text
 tux-select/
 ├── apps/
-│   └── desktop/          # Electron main daemon, tray, preload, overlay controller & CLI
-├── packages/
-│   ├── core/             # Config store, OpenCode v2 bridge, i18n, voice & handoff
-│   ├── platform-linux/   # Env/portal detection, XDG desktop entries, IPC socket, capture, shape sync
-│   └── ui/               # React + Vite glassmorphic overlay, settings & onboarding UI
-├── package.json
-└── vitest.config.ts
+│   └── desktop/          # Electron daemon, tray, preload, overlay controller, CLI
+└── packages/
+    ├── core/             # Config schema/store, OpenCode v2 bridge, i18n, voice, handoff
+    ├── platform-linux/   # D-Bus portals (Screenshot, GlobalShortcuts), KWin keepAbove, IPC, capture
+    └── ui/               # React + Vite overlay, floating widget, settings, onboarding
 ```
 
----
+## License
 
-## 📄 License
+GPL-3.0-or-later. See [LICENSE](./LICENSE).
 
-Licensed under the **GNU General Public License v3.0**. See [LICENSE](./LICENSE) for details.
+## Author
 
----
-
-## 👤 Author
-
-**Bekir Efe Öztürk**
-GitHub: [@dethrandir](https://github.com/dethrandir) · Email: `efeoztrk23@proton.me`
+Bekir Efe Öztürk ([@dethrandir](https://github.com/dethrandir)) — `efeoztrk23@proton.me`

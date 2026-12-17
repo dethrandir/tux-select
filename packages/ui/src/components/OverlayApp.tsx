@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   AgentActivity,
   PendingPermission,
@@ -89,6 +89,7 @@ export function OverlayApp() {
   const [draft, setDraft] = useState("");
   const [errorText, setErrorText] = useState<string | null>(null);
   const [initGeneration, setInitGeneration] = useState(0);
+  const preservingSessionRef = useRef(false);
 
   const t = useMemo(() => createTranslator(language), [language]);
 
@@ -99,14 +100,20 @@ export function OverlayApp() {
     );
     applyThemeTokens(resolvedTheme, payload.theme.glassOpacity);
 
-    setInitGeneration((g) => g + 1);
-
     setLanguage(payload.language || "en");
     setWindowMode(payload.windowMode ?? "shaped");
     setWorkArea(payload.workArea);
     setVoice(payload.voice);
     setMode(payload.mode);
     setFrozenFrameDataUrl(payload.frozenFrameDataUrl ?? null);
+
+    if (payload.preserveSession) {
+      preservingSessionRef.current = payload.mode === "select";
+      return;
+    }
+
+    preservingSessionRef.current = false;
+    setInitGeneration((g) => g + 1);
     setSelectionRect(payload.selectionRect);
     setCropDataUrl(payload.cropDataUrl ?? null);
     setTriage(payload.triage ?? null);
@@ -206,15 +213,19 @@ export function OverlayApp() {
 
   const handleRegionSelected = useCallback(
     (rect: LogicalRect) => {
+      const keepSession = preservingSessionRef.current;
+      preservingSessionRef.current = false;
       setFrozenFrameDataUrl(null);
       setSelectionRect(rect);
-      setAnchor(rect);
-      setCropDataUrl(null);
-      setTriage(null);
-      setMessages([]);
-      setPendingPermission(null);
-      setErrorText(null);
-      setActivity({ phase: "connecting" });
+      if (!keepSession) {
+        setAnchor(rect);
+        setCropDataUrl(null);
+        setTriage(null);
+        setMessages([]);
+        setPendingPermission(null);
+        setErrorText(null);
+        setActivity({ phase: "connecting" });
+      }
       setMode("widget");
       void bridge?.regionSelected(rect);
     },
@@ -223,16 +234,22 @@ export function OverlayApp() {
 
   const handleTypeToSkip = useCallback(
     (initialText: string, cursor: LogicalPoint) => {
+      const keepSession = preservingSessionRef.current;
+      preservingSessionRef.current = false;
       setFrozenFrameDataUrl(null);
-      setSelectionRect(undefined);
-      setAnchor(cursor);
-      setCropDataUrl(null);
-      setTriage(null);
-      setMessages([]);
-      setPendingPermission(null);
-      setErrorText(null);
-      setActivity({ phase: "idle" });
-      setDraft(initialText);
+      if (keepSession) {
+        setDraft((prev) => `${prev}${initialText}`);
+      } else {
+        setSelectionRect(undefined);
+        setAnchor(cursor);
+        setCropDataUrl(null);
+        setTriage(null);
+        setMessages([]);
+        setPendingPermission(null);
+        setErrorText(null);
+        setActivity({ phase: "idle" });
+        setDraft(initialText);
+      }
       setMode("widget");
       void bridge?.typeToSkip(initialText, cursor);
     },

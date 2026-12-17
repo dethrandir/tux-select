@@ -57,6 +57,14 @@ export {
   type LogicalPoint,
 } from "./overlay-window/geometry.js";
 export {
+  buildKwinKeepAboveScript,
+  createWaylandKeepAboveHelper,
+  FLOATING_WIDGET_WINDOW_TITLE,
+  type KeepAboveExecFn,
+  type WaylandKeepAboveHandle,
+  type WaylandKeepAboveOptions,
+} from "./overlay-window/keep-above.js";
+export {
   ShapeSyncController,
   type ShapeTarget,
 } from "./overlay-window/shape-sync.js";

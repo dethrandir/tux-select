@@ -236,7 +236,7 @@ function createHarness(configOverrides: Partial<AppConfig> = {}): Harness {
 }
 
 describe("OverlayController", () => {
-  it("re-triggering while open interrupts active session before starting fresh selection", async () => {
+  it("re-triggering while widget is open preserves active session and attaches the new screenshot to the next follow-up", async () => {
     const h = createHarness();
 
     await h.controller.trigger();
@@ -246,16 +246,62 @@ describe("OverlayController", () => {
     expect(h.bridge.startTriageSession).toHaveBeenCalledTimes(1);
     expect(h.controller.getActiveSessionId()).toBe("sess-triage-1");
 
-    // Re-trigger while overlay + active session are open
+    // Re-trigger while floating widget + active session are open
     await h.controller.trigger();
 
-    expect(h.bridge.interrupt).toHaveBeenCalledWith("sess-triage-1");
-    expect(h.getUnsubscribeCount()).toBe(1);
-    expect(h.windowAdapter.closeMock).toHaveBeenCalledTimes(1);
+    expect(h.bridge.interrupt).not.toHaveBeenCalled();
+    expect(h.getUnsubscribeCount()).toBe(0);
+    expect(h.windowAdapter.closeMock).not.toHaveBeenCalled();
+    expect(h.windowAdapter.hideForCapture).toHaveBeenCalledTimes(1);
     expect(h.captureProvider.captureActiveMonitor).toHaveBeenCalledTimes(2);
     expect(h.openedPayloads).toHaveLength(2);
     expect(h.openedPayloads[1]?.mode).toBe("select");
-    expect(h.controller.getActiveSessionId()).toBeNull();
+    expect(h.openedPayloads[1]?.preserveSession).toBe(true);
+    expect(h.controller.getActiveSessionId()).toBe("sess-triage-1");
+
+    // Selecting a new region does NOT start a new triage session; it attaches the PNG
+    await h.controller.regionSelected({ x: 50, y: 60, width: 200, height: 150 });
+    expect(h.bridge.startTriageSession).toHaveBeenCalledTimes(1);
+    expect(h.controller.getActiveSessionId()).toBe("sess-triage-1");
+
+    // Next follow-up sends the attached PNG inside the SAME session
+    await h.controller.sendMessage("Now look at this error too");
+    expect(h.bridge.sendFollowUp).toHaveBeenCalledWith(
+      "sess-triage-1",
+      "Now look at this error too",
+      Buffer.from("fake-cropped-png").toString("base64"),
+    );
+
+    // Subsequent follow-up does not re-send the already consumed screenshot
+    await h.controller.sendMessage("Thanks");
+    expect(h.bridge.sendFollowUp).toHaveBeenLastCalledWith(
+      "sess-triage-1",
+      "Thanks",
+    );
+  });
+
+  it("dismissing during an add-screenshot capture returns to the existing widget without closing the session", async () => {
+    const h = createHarness();
+
+    await h.controller.trigger();
+    await h.controller.regionSelected({ x: 10, y: 20, width: 200, height: 150 });
+    expect(h.controller.getActiveSessionId()).toBe("sess-triage-1");
+
+    await h.controller.trigger();
+    expect(h.openedPayloads.at(-1)?.mode).toBe("select");
+
+    // Esc cancels the extra screenshot capture and restores widget mode
+    h.controller.dismiss();
+    expect(h.bridge.interrupt).not.toHaveBeenCalled();
+    expect(h.windowAdapter.closeMock).not.toHaveBeenCalled();
+    expect(h.controller.getActiveSessionId()).toBe("sess-triage-1");
+    expect(h.windowAdapter.sendInit).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        mode: "widget",
+        preserveSession: true,
+        frozenFrameDataUrl: null,
+      }),
+    );
   });
 
   it("dismissing interrupts active turn, closes window, and remembers lastSessionId", async () => {
