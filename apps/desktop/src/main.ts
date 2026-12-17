@@ -149,6 +149,77 @@ function getActiveDisplay(): Electron.Display {
   }
 }
 
+interface RendererScreenMetrics {
+  availLeft: number;
+  availTop: number;
+  width: number;
+  height: number;
+}
+
+function matchDisplayByRendererScreen(
+  displays: Electron.Display[],
+  metrics: RendererScreenMetrics,
+  fallback: Electron.Display,
+): Electron.Display {
+  const exactWorkArea = displays.find(
+    (d) =>
+      d.workArea.x === metrics.availLeft && d.workArea.y === metrics.availTop,
+  );
+  if (exactWorkArea) {
+    return exactWorkArea;
+  }
+  const exactBounds = displays.find(
+    (d) => d.bounds.x === metrics.availLeft && d.bounds.y === metrics.availTop,
+  );
+  if (exactBounds) {
+    return exactBounds;
+  }
+  let best = fallback;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (const d of displays) {
+    const dx = d.workArea.x - metrics.availLeft;
+    const dy = d.workArea.y - metrics.availTop;
+    const dist = dx * dx + dy * dy;
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = d;
+    }
+  }
+  return best;
+}
+
+async function resolveActualWaylandDisplay(
+  win: BrowserWindow,
+  fallback: Electron.Display,
+  isWayland: boolean,
+): Promise<Electron.Display> {
+  const displays = screen.getAllDisplays();
+  if (!isWayland || displays.length <= 1 || win.isDestroyed()) {
+    return fallback;
+  }
+
+  // Wayland sends wl_surface::enter(wl_output) shortly after mapping the window,
+  // updating Chromium's window.screen.availLeft/availTop to the actual monitor
+  // KWin/compositor placed the overlay on.
+  const deadline = Date.now() + 200;
+  let matched = fallback;
+  while (Date.now() < deadline && !win.isDestroyed()) {
+    try {
+      const metrics = (await win.webContents.executeJavaScript(
+        "({ availLeft: Number(window.screen.availLeft || 0), availTop: Number(window.screen.availTop || 0), width: Number(window.screen.width || 0), height: Number(window.screen.height || 0) })",
+      )) as RendererScreenMetrics;
+      matched = matchDisplayByRendererScreen(displays, metrics, fallback);
+      if (matched.id !== fallback.id) {
+        return matched;
+      }
+    } catch {
+      return fallback;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return matched;
+}
+
 async function testSttEndpoint(
   baseUrl: string,
   apiKey: string | null,
@@ -272,9 +343,19 @@ async function startDaemon(): Promise<void> {
       scaleFactor: number;
       restoreToken?: string;
     }): Promise<CaptureFrame> {
-      const display = currentOverlayDisplay ?? getActiveDisplay();
+      const allDisplays = screen.getAllDisplays();
       const raw = await baseCaptureProvider.captureActiveMonitor(opts);
-      return alignFrameToWorkArea(raw, display, screen.getAllDisplays());
+      // On Wayland multi-monitor before the overlay is mapped, defer monitor
+      // cropping until window.open() discovers the compositor's actual output.
+      if (
+        environment.sessionType === "wayland" &&
+        allDisplays.length > 1 &&
+        !currentOverlayDisplay
+      ) {
+        return raw;
+      }
+      const display = currentOverlayDisplay ?? getActiveDisplay();
+      return alignFrameToWorkArea(raw, display, allDisplays);
     },
   };
 
@@ -356,9 +437,9 @@ async function startDaemon(): Promise<void> {
         return;
       }
 
+      const isWayland = environment.sessionType === "wayland";
       const win = new BrowserWindow({
-        x: workArea.x,
-        y: workArea.y,
+        ...(isWayland ? {} : { x: workArea.x, y: workArea.y }),
         width: workArea.width,
         height: workArea.height,
         frame: false,
@@ -417,14 +498,36 @@ async function startDaemon(): Promise<void> {
         };
 
         const onFinishLoad = () => {
-          if (!win.isDestroyed()) {
-            if (payload.mode === "select") {
-              shapeSync?.resetFullSurface();
+          void (async () => {
+            if (!win.isDestroyed()) {
+              if (payload.mode === "select") {
+                shapeSync?.resetFullSurface();
+              }
+              win.show();
+              win.focus();
+
+              const actualDisplay = await resolveActualWaylandDisplay(
+                win,
+                display,
+                isWayland,
+              );
+              currentOverlayDisplay = actualDisplay;
+              if (!win.isDestroyed()) {
+                const targetW = actualDisplay.workArea.width;
+                const targetH = actualDisplay.workArea.height;
+                const currentBounds = win.getBounds();
+                if (
+                  currentBounds.width !== targetW ||
+                  currentBounds.height !== targetH
+                ) {
+                  win.setResizable(true);
+                  win.setSize(targetW, targetH);
+                  win.setResizable(false);
+                }
+              }
             }
-            win.show();
-            win.focus();
-          }
-          finish();
+            finish();
+          })();
         };
 
         const onFailLoad = (
@@ -521,6 +624,27 @@ async function startDaemon(): Promise<void> {
         overlayWin.show();
         overlayWin.focus();
       }
+    },
+
+    alignCapturedFrame(frame: CaptureFrame): {
+      frame: CaptureFrame;
+      workArea: LogicalRect;
+    } {
+      const display = currentOverlayDisplay ?? getActiveDisplay();
+      const aligned = alignFrameToWorkArea(
+        frame,
+        display,
+        screen.getAllDisplays(),
+      );
+      return {
+        frame: aligned,
+        workArea: {
+          x: 0,
+          y: 0,
+          width: display.workArea.width,
+          height: display.workArea.height,
+        },
+      };
     },
   };
 

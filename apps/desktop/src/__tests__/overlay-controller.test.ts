@@ -692,4 +692,45 @@ describe("OverlayController", () => {
     await h.controller.openLastInOpenCode();
     expect(order).toEqual(["unlock:sess-triage-1", "launch"]);
   });
+
+  it("aligns pre-captured multi-monitor frame to the actual display after window.open()", async () => {
+    const h = createHarness();
+    const order: string[] = [];
+    const rightMonitorPng = Buffer.from("right-monitor-cropped-png");
+    const rawCombinedFrame = createFakeFrame();
+
+    h.captureProvider.captureActiveMonitor.mockResolvedValueOnce(rawCombinedFrame);
+    h.windowAdapter.openMock.mockImplementationOnce(() => {
+      order.push("open");
+    });
+    const alignCapturedFrame = vi.fn(async (frame: CaptureFrame) => {
+      order.push("align");
+      expect(frame).toBe(rawCombinedFrame);
+      return {
+        frame: {
+          pngBuffer: rightMonitorPng,
+          width: 1920,
+          height: 1080,
+          scaleFactor: 1,
+        },
+        workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+      };
+    });
+    h.windowAdapter.alignCapturedFrame = alignCapturedFrame;
+
+    await h.controller.trigger();
+
+    expect(order).toEqual(["open", "align"]);
+    expect(h.windowAdapter.openMock).toHaveBeenCalledWith(
+      expect.objectContaining({ frozenFrameDataUrl: null }),
+    );
+    expect(h.windowAdapter.sendInit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        frozenFrameDataUrl: `data:image/png;base64,${rightMonitorPng.toString("base64")}`,
+      }),
+    );
+    expect(h.controller.getInitialPayload()?.frozenFrameDataUrl).toBe(
+      `data:image/png;base64,${rightMonitorPng.toString("base64")}`,
+    );
+  });
 });

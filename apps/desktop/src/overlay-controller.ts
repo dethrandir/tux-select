@@ -39,6 +39,11 @@ export interface OverlayWindowAdapter {
   getResolvedTheme(mode: "system" | "dark" | "light"): "dark" | "light";
   hideForCapture?(): Promise<void> | void;
   showAfterCapture?(): Promise<void> | void;
+  alignCapturedFrame?(
+    frame: CaptureFrame,
+  ):
+    | Promise<{ frame: CaptureFrame; workArea: LogicalRect }>
+    | { frame: CaptureFrame; workArea: LogicalRect };
 }
 
 export interface OverlayControllerDeps {
@@ -352,19 +357,26 @@ export class OverlayController {
       return;
     }
 
+    let capturedRawFrame: CaptureFrame | null = null;
     let frozenFrameDataUrl: string | null = null;
+    const deferFrameAlignment = Boolean(this.deps.window.alignCapturedFrame);
+
     if (config.capture.freezeOnTrigger) {
       try {
         const frame = await this.captureScreen(config);
         if (gen !== this.operationGeneration) {
           return;
         }
+        capturedRawFrame = frame;
         this.currentFrame = frame;
-        frozenFrameDataUrl = `data:image/png;base64,${frame.pngBuffer.toString("base64")}`;
+        if (!deferFrameAlignment) {
+          frozenFrameDataUrl = `data:image/png;base64,${frame.pngBuffer.toString("base64")}`;
+        }
       } catch {
         if (gen !== this.operationGeneration) {
           return;
         }
+        capturedRawFrame = null;
         this.currentFrame = null;
         frozenFrameDataUrl = null;
       }
@@ -385,8 +397,28 @@ export class OverlayController {
 
     this.latestInitPayload = payload;
     await this.deps.window.open(payload);
-    if (gen !== this.operationGeneration && this.deps.window.isOpen()) {
-      this.deps.window.close();
+    if (gen !== this.operationGeneration) {
+      if (this.deps.window.isOpen()) {
+        this.deps.window.close();
+      }
+      return;
+    }
+
+    if (capturedRawFrame && this.deps.window.alignCapturedFrame) {
+      const aligned = await this.deps.window.alignCapturedFrame(
+        capturedRawFrame,
+      );
+      if (gen !== this.operationGeneration) {
+        return;
+      }
+      this.currentFrame = aligned.frame;
+      const updatedPayload: OverlayInitPayload = {
+        ...payload,
+        workArea: aligned.workArea,
+        frozenFrameDataUrl: `data:image/png;base64,${aligned.frame.pngBuffer.toString("base64")}`,
+      };
+      this.latestInitPayload = updatedPayload;
+      this.deps.window.sendInit(updatedPayload);
     }
   }
 
