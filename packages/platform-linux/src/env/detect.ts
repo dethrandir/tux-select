@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 
-export type LinuxSessionType = "wayland" | "x11" | "unknown";
+export type LinuxSessionType = "wayland" | "x11" | "windows" | "unknown";
 
 export type LinuxDesktop =
   | "kde"
@@ -9,6 +9,7 @@ export type LinuxDesktop =
   | "sway"
   | "cosmic"
   | "xfce"
+  | "windows"
   | "other";
 
 export interface PortalAvailability {
@@ -207,7 +208,16 @@ export function parsePortalIntrospectionXml(xml: string): PortalAvailability {
 export async function detectLinuxEnvironment(
   env: NodeJS.ProcessEnv = process.env,
   introspectImpl?: () => Promise<string>,
+  platform: NodeJS.Platform = process.platform,
 ): Promise<LinuxEnvironment> {
+  if (platform === "win32") {
+    return {
+      sessionType: "windows",
+      desktop: "windows",
+      portals: createEmptyPortals(),
+    };
+  }
+
   const sessionType = detectSessionType(env);
   const desktop = detectDesktop(env);
 

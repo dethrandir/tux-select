@@ -16,6 +16,7 @@ export interface ConfigStoreOptions {
   configPath?: string;
   env?: NodeJS.ProcessEnv;
   homeDir?: string;
+  platform?: NodeJS.Platform;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -65,8 +66,23 @@ export function resolveConfigPath(options?: ConfigStoreOptions): string {
   }
 
   const env = options?.env ?? process.env;
+  const platform = options?.platform ?? process.platform;
+  const homeDir =
+    options?.homeDir ||
+    env.HOME?.trim() ||
+    env.USERPROFILE?.trim() ||
+    os.homedir();
+
+  if (platform === "win32") {
+    const appData = env.APPDATA?.trim();
+    const baseDir =
+      appData && appData.length > 0
+        ? appData
+        : path.win32.join(homeDir, "AppData", "Roaming");
+    return path.win32.join(baseDir, "tux-select", "config.json");
+  }
+
   const xdgConfigHome = env.XDG_CONFIG_HOME?.trim();
-  const homeDir = options?.homeDir || env.HOME?.trim() || os.homedir();
   const baseDir =
     xdgConfigHome && xdgConfigHome.length > 0
       ? xdgConfigHome
@@ -78,17 +94,24 @@ export function resolveConfigPath(options?: ConfigStoreOptions): string {
 export class ConfigStore {
   private readonly configPath: string;
   private readonly homeDir: string;
+  private readonly platform: NodeJS.Platform;
   private readonly schema: ReturnType<typeof createAppConfigSchema>;
   private writeQueue: Promise<unknown> = Promise.resolve();
 
   constructor(options?: ConfigStoreOptions) {
     const env = options?.env ?? process.env;
-    this.homeDir = options?.homeDir || env.HOME?.trim() || os.homedir();
+    this.platform = options?.platform ?? process.platform;
+    this.homeDir =
+      options?.homeDir ||
+      env.HOME?.trim() ||
+      env.USERPROFILE?.trim() ||
+      os.homedir();
     this.configPath = resolveConfigPath({
       ...options,
       homeDir: this.homeDir,
+      platform: this.platform,
     });
-    this.schema = createAppConfigSchema(this.homeDir);
+    this.schema = createAppConfigSchema(this.homeDir, this.platform);
   }
 
   getPath(): string {
@@ -101,7 +124,7 @@ export class ConfigStore {
       raw = await readFile(this.configPath, "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        return createDefaultConfig(this.homeDir);
+        return createDefaultConfig(this.homeDir, this.platform);
       }
       throw error;
     }
@@ -117,7 +140,7 @@ export class ConfigStore {
     }
 
     await this.backupCorruptConfig();
-    return createDefaultConfig(this.homeDir);
+    return createDefaultConfig(this.homeDir, this.platform);
   }
 
   async save(partial: ConfigPatch | DeepPartial<AppConfig>): Promise<AppConfig> {
@@ -137,7 +160,9 @@ export class ConfigStore {
           encoding: "utf8",
           mode: 0o600,
         });
-        await chmod(tempPath, 0o600);
+        if (this.platform !== "win32") {
+          await chmod(tempPath, 0o600);
+        }
         await rename(tempPath, this.configPath);
       } catch (error) {
         await rm(tempPath, { force: true }).catch(() => undefined);

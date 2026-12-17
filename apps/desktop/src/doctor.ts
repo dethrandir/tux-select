@@ -49,6 +49,7 @@ export interface DoctorDeps {
   version?: string;
   env?: NodeJS.ProcessEnv;
   homeDir?: string;
+  platform?: NodeJS.Platform;
   cliPath?: string;
   electronBinaryPath?: string | null;
   desktopEntryPath?: string;
@@ -91,16 +92,22 @@ export async function collectDoctorReport(
   deps: DoctorDeps = {},
 ): Promise<DoctorReport> {
   const env = deps.env ?? process.env;
-  const homeDir = deps.homeDir ?? (env.HOME?.trim() || os.homedir());
+  const platform = deps.platform ?? process.platform;
+  const homeDir =
+    deps.homeDir ??
+    (env.HOME?.trim() || env.USERPROFILE?.trim() || os.homedir());
   const version = deps.version ?? "2.0.0";
   const desktopEntryPath =
-    deps.desktopEntryPath ?? resolveDefaultDesktopEntryPath(env, homeDir);
-  const socketPath = deps.socketPath ?? getSocketPath(env);
+    deps.desktopEntryPath ??
+    (platform === "win32"
+      ? ""
+      : resolveDefaultDesktopEntryPath(env, homeDir));
+  const socketPath = deps.socketPath ?? getSocketPath(env, platform);
   const daemonLogPath =
-    deps.daemonLogPath ?? resolveDaemonLogPath(env, homeDir);
+    deps.daemonLogPath ?? resolveDaemonLogPath(env, homeDir, platform);
 
-  const configStore = new ConfigStore({ env, homeDir });
-  const secretStore = createSecretStore({ env });
+  const configStore = new ConfigStore({ env, homeDir, platform });
+  const secretStore = createSecretStore({ env, platform });
   const openCodeBridge = new OpenCodeBridge();
 
   const [
@@ -114,19 +121,21 @@ export async function collectDoctorReport(
     autostartEnabled,
     hasSttApiKey,
   ] = await Promise.all([
-    deps.detectEnvironment ? deps.detectEnvironment() : detectLinuxEnvironment(env),
+    deps.detectEnvironment
+      ? deps.detectEnvironment()
+      : detectLinuxEnvironment(env, undefined, platform),
     deps.pingDaemon
       ? deps.pingDaemon(socketPath)
       : sendIpcCommand(socketPath, "ping", 400),
     deps.detectSandboxStatus
       ? deps.detectSandboxStatus()
-      : detectLinuxSandboxStatus(deps.electronBinaryPath),
+      : detectLinuxSandboxStatus(deps.electronBinaryPath, { platform }),
     deps.ensureConnected
       ? deps.ensureConnected()
       : openCodeBridge.ensureConnected(),
     deps.detectInstall
       ? deps.detectInstall()
-      : detectOpenCodeInstall({ env, homeDir }),
+      : detectOpenCodeInstall({ env, homeDir, platform }),
     deps.loadConfig
       ? deps.loadConfig()
       : configStore.load().then((config) => ({
@@ -135,10 +144,12 @@ export async function collectDoctorReport(
         })),
     deps.fileExists
       ? deps.fileExists(desktopEntryPath)
-      : defaultFileExists(desktopEntryPath),
+      : desktopEntryPath
+        ? defaultFileExists(desktopEntryPath)
+        : Promise.resolve(false),
     deps.isAutostartEnabled
       ? deps.isAutostartEnabled()
-      : isAutostartEnabled({ env, homeDir }),
+      : isAutostartEnabled({ env, homeDir, platform }),
     deps.hasSttApiKey ? deps.hasSttApiKey() : secretStore.hasSttApiKey(),
   ]);
 
@@ -184,16 +195,22 @@ function formatOpenCodeStatusLine(status: ConnectionState): string {
 /** Formats a {@link DoctorReport} into a human-readable CLI diagnostic report. */
 export function formatDoctorReport(report: DoctorReport): string {
   const { environment, detectedInstall, openCodeStatus } = report;
+  const isWindows = environment.sessionType === "windows";
   const lines: string[] = [
     `Tux Select v${report.version} — Doctor`,
     "",
     "Environment",
     `  Session: ${environment.sessionType}`,
     `  Desktop: ${environment.desktop}`,
-    `  GlobalShortcuts: ${environment.portals.globalShortcuts ? "available" : "unavailable"}`,
-    `  ScreenCast: ${environment.portals.screenCast ? "available" : "unavailable"}`,
-    `  Screenshot: ${environment.portals.screenshot ? "available" : "unavailable"}`,
   ];
+
+  if (!isWindows) {
+    lines.push(
+      `  GlobalShortcuts: ${environment.portals.globalShortcuts ? "available" : "unavailable"}`,
+      `  ScreenCast: ${environment.portals.screenCast ? "available" : "unavailable"}`,
+      `  Screenshot: ${environment.portals.screenshot ? "available" : "unavailable"}`,
+    );
+  }
 
   if (
     environment.sessionType === "wayland" &&
@@ -209,19 +226,31 @@ export function formatDoctorReport(report: DoctorReport): string {
     "Daemon",
     `  Status: ${report.daemonRunning ? "running" : "stopped"} (${report.socketPath})`,
     `  Log: ${report.daemonLogPath}`,
-    `  AppArmor userns: ${
-      !report.sandboxStatus.usernsRestricted
-        ? "unrestricted"
-        : report.sandboxStatus.needsNoSandboxFallback
-          ? "restricted (auto --no-sandbox fallback active)"
-          : report.sandboxStatus.appArmorProfilePresent
-            ? "restricted (AppArmor profile installed)"
-            : "restricted (SUID chrome-sandbox ready)"
-    }`,
-    "",
-    "Desktop & Config",
-    `  Desktop ID: ${report.desktopId}`,
-    `  Desktop entry: ${report.desktopEntryExists ? "installed" : "missing"} (${report.desktopEntryPath})`,
+  );
+
+  if (!isWindows) {
+    lines.push(
+      `  AppArmor userns: ${
+        !report.sandboxStatus.usernsRestricted
+          ? "unrestricted"
+          : report.sandboxStatus.needsNoSandboxFallback
+            ? "restricted (auto --no-sandbox fallback active)"
+            : report.sandboxStatus.appArmorProfilePresent
+              ? "restricted (AppArmor profile installed)"
+              : "restricted (SUID chrome-sandbox ready)"
+      }`,
+    );
+  }
+
+  lines.push("", "Desktop & Config", `  Desktop ID: ${report.desktopId}`);
+
+  if (!isWindows) {
+    lines.push(
+      `  Desktop entry: ${report.desktopEntryExists ? "installed" : "missing"} (${report.desktopEntryPath})`,
+    );
+  }
+
+  lines.push(
     `  Autostart: ${report.autostartEnabled ? "enabled" : "disabled"}`,
     `  Config: ${report.configPath}`,
     `  Shortcut: ${report.shortcut}`,

@@ -3,7 +3,7 @@
   "version": "2.0.0",
   "type": "module",
   "private": false,
-  "description": "Linux desktop AI overlay powered by OpenCode",
+  "description": "Cross-platform desktop AI overlay powered by OpenCode (Linux & Windows)",
   "license": "GPL-3.0-or-later",
   "repository": {
     "type": "git",
@@ -15,6 +15,7 @@
   },
   "keywords": [
     "linux",
+    "windows",
     "wayland",
     "x11",
     "ai",

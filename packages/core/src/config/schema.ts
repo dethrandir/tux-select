@@ -41,12 +41,22 @@ export const VoiceConfigSchema = z.object({
   language: z.string().min(1).optional(),
 });
 
-export function createAppConfigSchema(homeDir?: string) {
+/** Returns the OS-appropriate default global shortcut (avoids Win+X conflict on Windows). */
+export function getDefaultShortcut(
+  platform: NodeJS.Platform = process.platform,
+): string {
+  return platform === "win32" ? "Alt+X" : "Super+X";
+}
+
+export function createAppConfigSchema(
+  homeDir?: string,
+  platform: NodeJS.Platform = process.platform,
+) {
   const openCodeSchema = createOpenCodeConfigSchema(homeDir);
   return z.object({
     version: z.literal(2).default(2),
     language: z.string().min(1).default("auto"),
-    shortcut: z.string().min(1).default("Super+X"),
+    shortcut: z.string().min(1).default(getDefaultShortcut(platform)),
     autostart: z.boolean().default(true),
     onboardingCompleted: z.boolean().default(false),
     theme: ThemeConfigSchema.default({
@@ -80,8 +90,11 @@ export type DeepPartial<T> = {
 
 export type ConfigPatch = DeepPartial<AppConfig>;
 
-export function createDefaultConfig(homeDir?: string): AppConfig {
-  return createAppConfigSchema(homeDir).parse({});
+export function createDefaultConfig(
+  homeDir?: string,
+  platform: NodeJS.Platform = process.platform,
+): AppConfig {
+  return createAppConfigSchema(homeDir, platform).parse({});
 }
 
 export const DEFAULT_CONFIG: AppConfig = createDefaultConfig();

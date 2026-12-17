@@ -64,7 +64,10 @@ function resolveTerminalIdentity(
   command: string,
   prefixArgs: readonly string[],
 ): string {
-  const base = path.basename(command).toLowerCase();
+  const base = path.win32
+    .basename(command)
+    .toLowerCase()
+    .replace(/\.(exe|cmd|bat)$/i, "");
   if (base === "flatpak" && prefixArgs[0] === "run") {
     const appId = prefixArgs.slice(1).find((arg) => !arg.startsWith("-"));
     if (appId) {
@@ -72,6 +75,10 @@ function resolveTerminalIdentity(
     }
   }
   return base;
+}
+
+function escapePowerShellSingleQuoted(value: string): string {
+  return value.replace(/'/g, "''");
 }
 
 function hasTrailingExecSeparator(args: readonly string[]): boolean {
@@ -91,11 +98,27 @@ function buildTerminalArgs(
   prefixArgs: readonly string[],
   cliPath: string,
   sessionId: string,
+  workspaceDir: string,
 ): string[] {
   const identity = resolveTerminalIdentity(terminalCommand, prefixArgs);
   const opencodeCmd = [cliPath, "--session", sessionId];
 
   switch (identity) {
+    case "wt":
+      return [...prefixArgs, "-d", workspaceDir, "--", ...opencodeCmd];
+
+    case "pwsh":
+    case "powershell":
+      return [
+        ...prefixArgs,
+        "-NoExit",
+        "-Command",
+        `& '${escapePowerShellSingleQuoted(cliPath)}' --session '${escapePowerShellSingleQuoted(sessionId)}'`,
+      ];
+
+    case "cmd":
+      return [...prefixArgs, "/k", ...opencodeCmd];
+
     case "kitty":
     case "foot":
       return [...prefixArgs, ...opencodeCmd];
@@ -213,7 +236,7 @@ export function resolveHandoffPlan(
   if (!terminalCommand) {
     throw new HandoffError(
       "no_terminal",
-      "No Linux terminal emulator was detected and no terminalOverride was configured.",
+      "No terminal emulator was detected and no terminalOverride was configured.",
     );
   }
 
@@ -225,6 +248,7 @@ export function resolveHandoffPlan(
       terminalTokens.slice(1),
       cliPath,
       input.sessionId,
+      input.workspaceDir,
     ),
     cwd: input.workspaceDir,
   };
@@ -238,7 +262,13 @@ export function launchHandoff(
   plan: HandoffPlan,
   spawnImpl: SpawnImpl = spawn,
 ): void {
-  const child = spawnImpl(plan.command, [...plan.args], {
+  const isBatchScript = /\.(cmd|bat)$/i.test(plan.command);
+  const command = isBatchScript ? "cmd.exe" : plan.command;
+  const args = isBatchScript
+    ? ["/c", plan.command, ...plan.args]
+    : [...plan.args];
+
+  const child = spawnImpl(command, args, {
     cwd: plan.cwd,
     detached: true,
     stdio: "ignore",

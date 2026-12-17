@@ -7,6 +7,7 @@ export {
   createDefaultConfig,
   DEFAULT_CONFIG,
   type DeepPartial,
+  getDefaultShortcut,
   HandoffTargetSchema,
   OpenCodeConfigSchema,
   OpenCodeModelSchema,
@@ -23,6 +24,7 @@ export {
   type DetectedOpenCodeInstall,
   detectOpenCodeInstall,
   KNOWN_TERMINAL_COMMANDS,
+  KNOWN_WINDOWS_TERMINAL_COMMANDS,
   type ProbeDeps,
 } from "./handoff/detector.js";
 export {

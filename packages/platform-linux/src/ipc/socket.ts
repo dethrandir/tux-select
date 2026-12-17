@@ -22,11 +22,28 @@ function isValidCommand(value: string): value is IpcCommand {
   return VALID_COMMANDS.has(value as IpcCommand);
 }
 
+function isWindowsNamedPipe(socketPath: string): boolean {
+  return /^\\\\\.\\pipe\\/i.test(socketPath);
+}
+
+function sanitizePipeSuffix(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9._-]/g, "_");
+  return cleaned.length > 0 ? cleaned : "user";
+}
+
 /**
- * Resolves the per-user Unix domain socket path using `$XDG_RUNTIME_DIR/tux-select.sock`
- * or falling back to `/tmp/tux-select-<uid>.sock`.
+ * Resolves the per-user IPC endpoint:
+ * - Windows: Named pipe `\\.\pipe\tux-select-<username>`
+ * - Linux/Unix: `$XDG_RUNTIME_DIR/tux-select.sock` or `/tmp/tux-select-<uid>.sock`
  */
-export function getSocketPath(env: NodeJS.ProcessEnv = process.env): string {
+export function getSocketPath(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (platform === "win32") {
+    const user = sanitizePipeSuffix(env.USERNAME?.trim() || "user");
+    return `\\\\.\\pipe\\tux-select-${user}`;
+  }
   const runtimeDir = env.XDG_RUNTIME_DIR?.trim();
   if (runtimeDir) {
     return join(runtimeDir, SOCKET_FILENAME);
@@ -57,6 +74,14 @@ async function probeSocketAlive(socketPath: string): Promise<boolean> {
 }
 
 async function prepareSocketPath(socketPath: string): Promise<void> {
+  if (isWindowsNamedPipe(socketPath)) {
+    const alive = await probeSocketAlive(socketPath);
+    if (alive) {
+      throw new Error(`IPC pipe is already in use: ${socketPath}`);
+    }
+    return;
+  }
+
   await mkdir(dirname(socketPath), { recursive: true });
 
   let existingStat;
@@ -175,17 +200,19 @@ export async function createIpcSocketServer(
     server.listen(socketPath);
   });
 
-  try {
-    await chmod(socketPath, 0o600);
-  } catch (error) {
-    for (const socket of activeSockets) {
-      socket.destroy();
+  if (!isWindowsNamedPipe(socketPath)) {
+    try {
+      await chmod(socketPath, 0o600);
+    } catch (error) {
+      for (const socket of activeSockets) {
+        socket.destroy();
+      }
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      });
+      await unlink(socketPath).catch(() => {});
+      throw error;
     }
-    await new Promise<void>((resolve) => {
-      server.close(() => resolve());
-    });
-    await unlink(socketPath).catch(() => {});
-    throw error;
   }
 
   let closePromise: Promise<void> | null = null;
@@ -203,11 +230,13 @@ export async function createIpcSocketServer(
         await new Promise<void>((resolve) => {
           server.close(() => resolve());
         });
-        await unlink(socketPath).catch((error) => {
-          if (!isErrnoException(error) || error.code !== "ENOENT") {
-            throw error;
-          }
-        });
+        if (!isWindowsNamedPipe(socketPath)) {
+          await unlink(socketPath).catch((error) => {
+            if (!isErrnoException(error) || error.code !== "ENOENT") {
+              throw error;
+            }
+          });
+        }
       })();
 
       return closePromise;

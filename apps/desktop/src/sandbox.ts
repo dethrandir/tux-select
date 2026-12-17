@@ -22,16 +22,27 @@ export interface SandboxDetectDeps {
   readAppArmorProfile?: () => Promise<string | null>;
 }
 
-/** Resolves the XDG state log file path for background daemon stdout/stderr. */
+/** Resolves the daemon log file path (XDG state dir on Linux, `%LOCALAPPDATA%` on Windows). */
 export function resolveDaemonLogPath(
   env: NodeJS.ProcessEnv = process.env,
   homeDir?: string,
+  platform: NodeJS.Platform = process.platform,
 ): string {
+  const resolvedHome =
+    homeDir ?? (env.HOME?.trim() || env.USERPROFILE?.trim() || os.homedir());
+  if (platform === "win32") {
+    const localAppData = env.LOCALAPPDATA?.trim();
+    const baseDir =
+      localAppData && localAppData.length > 0
+        ? localAppData
+        : path.win32.join(resolvedHome, "AppData", "Local");
+    return path.win32.join(baseDir, "tux-select", "daemon.log");
+  }
   const xdgStateHome = env.XDG_STATE_HOME?.trim();
   const baseDir =
     xdgStateHome && path.isAbsolute(xdgStateHome)
       ? xdgStateHome
-      : path.join(homeDir ?? (env.HOME?.trim() || os.homedir()), ".local", "state");
+      : path.join(resolvedHome, ".local", "state");
   return path.join(baseDir, "tux-select", "daemon.log");
 }
 

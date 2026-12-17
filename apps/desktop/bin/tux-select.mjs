@@ -26,7 +26,7 @@ const PKG_JSON_PATH = path.resolve(DESKTOP_DIR, "../../package.json");
 const require = createRequire(import.meta.url);
 
 function printHelp() {
-  console.log(`Tux Select — Linux desktop AI overlay powered by OpenCode
+  console.log(`Tux Select — Desktop AI overlay powered by OpenCode (Linux & Windows)
 
 Usage:
   tux-select [command] [options]
@@ -35,9 +35,9 @@ Commands:
   start                 Start the Tux Select background tray daemon (default)
   trigger               Trigger screen selection overlay (starts daemon if needed)
   settings              Open the Settings window (starts daemon if needed)
-  autostart enable      Enable XDG autostart on login
-  autostart disable     Disable XDG autostart on login
-  doctor                Inspect Linux session, portals, daemon, desktop entry, and OpenCode
+  autostart enable      Enable autostart on login
+  autostart disable     Disable autostart on login
+  doctor                Inspect desktop session, daemon, autostart, and OpenCode
 
 Options:
   --foreground          Run daemon attached to this terminal (useful for debugging)
@@ -122,6 +122,7 @@ async function spawnDaemon(extraArgs = [], { foreground = false } = {}) {
 
   const child = spawn(electronBinary, electronArgs, {
     detached: true,
+    windowsHide: true,
     stdio: logFd !== null ? ["ignore", logFd, logFd] : "ignore",
     shell: false,
   });
@@ -227,6 +228,8 @@ async function main() {
     const desired = sub === "enable";
     const enabled = await setAutostart(desired, __filename, {
       iconPath: APP_ICON_PATH,
+      electronBinary: resolveElectronBinary(),
+      mainEntry: MAIN_ENTRY,
     });
     await new ConfigStore().save({ autostart: enabled });
     console.log(enabled ? "Autostart enabled." : "Autostart disabled.");

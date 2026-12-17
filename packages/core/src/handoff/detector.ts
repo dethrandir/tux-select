@@ -19,10 +19,19 @@ export const KNOWN_TERMINAL_COMMANDS = [
   "xterm",
 ] as const;
 
+/** Known Windows terminal emulators checked in priority order. */
+export const KNOWN_WINDOWS_TERMINAL_COMMANDS = [
+  "wt",
+  "pwsh",
+  "powershell",
+  "cmd",
+] as const;
+
 /** Injectable filesystem and environment probes for {@link detectOpenCodeInstall}. */
 export interface ProbeDeps {
   env?: NodeJS.ProcessEnv;
   homeDir?: string;
+  platform?: NodeJS.Platform;
   pathDelimiter?: string;
   isExecutable?: (filePath: string) => Promise<boolean> | boolean;
   readDir?: (dirPath: string) => Promise<string[]> | string[];
@@ -37,13 +46,19 @@ export interface DetectedOpenCodeInstall {
   needsChoice: boolean;
 }
 
-async function defaultIsExecutable(filePath: string): Promise<boolean> {
+async function defaultIsExecutable(
+  filePath: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<boolean> {
   try {
     const stat = await fs.stat(filePath);
     if (!stat.isFile()) {
       return false;
     }
-    await fs.access(filePath, fsConstants.X_OK);
+    await fs.access(
+      filePath,
+      platform === "win32" ? fsConstants.F_OK : fsConstants.X_OK,
+    );
     return true;
   } catch {
     return false;
@@ -62,11 +77,35 @@ async function defaultReadFile(filePath: string): Promise<string> {
   return fs.readFile(filePath, "utf8");
 }
 
+function looksLikeWindowsCommand(
+  raw: string,
+  platform: NodeJS.Platform,
+): boolean {
+  return platform === "win32" || /(?:^|[\s"])[A-Za-z]:\\/.test(raw);
+}
+
 /**
- * Splits a command string into argv tokens respecting single quotes,
- * double quotes, and backslash escapes without invoking a shell.
+ * Splits a command string into argv tokens respecting quotes and escapes
+ * without invoking a shell. Preserves Windows backslash path separators.
  */
-export function tokenizeCommand(raw: string): string[] {
+export function tokenizeCommand(
+  raw: string,
+  platform: NodeJS.Platform = process.platform,
+): string[] {
+  const trimmed = raw.trim();
+  // Unquoted Windows executable paths often contain spaces (e.g. "C:\Program Files\...\pwsh.exe").
+  // Preserve the full executable path up through its .exe/.cmd/.bat extension before tokenizing trailing args.
+  const unquotedWinExe = /^([A-Za-z]:\\[^"']+?\.(?:exe|cmd|bat))(?:\s+(.*))?$/i.exec(
+    trimmed,
+  );
+  if (unquotedWinExe?.[1]) {
+    const rest = unquotedWinExe[2]?.trim();
+    return rest
+      ? [unquotedWinExe[1], ...tokenizeCommand(rest, "win32")]
+      : [unquotedWinExe[1]];
+  }
+
+  const isWin = looksLikeWindowsCommand(raw, platform);
   const tokens: string[] = [];
   let current = "";
   let inToken = false;
@@ -90,7 +129,14 @@ export function tokenizeCommand(raw: string): string[] {
         quote = null;
       } else if (ch === "\\" && i + 1 < raw.length) {
         const next = raw[i + 1]!;
-        if (next === '"' || next === "\\" || next === "$" || next === "`") {
+        if (isWin) {
+          if (next === '"') {
+            current += '"';
+            i += 1;
+          } else {
+            current += ch;
+          }
+        } else if (next === '"' || next === "\\" || next === "$" || next === "`") {
           current += next;
           i += 1;
         } else {
@@ -118,7 +164,7 @@ export function tokenizeCommand(raw: string): string[] {
       continue;
     }
 
-    if (ch === "\\" && i + 1 < raw.length) {
+    if (!isWin && ch === "\\" && i + 1 < raw.length) {
       current += raw[i + 1]!;
       i += 1;
       inToken = true;
@@ -137,9 +183,18 @@ export function tokenizeCommand(raw: string): string[] {
 }
 
 /** Formats argv tokens back into a single command string, quoting tokens containing whitespace. */
-export function formatCommandTokens(tokens: readonly string[]): string {
+export function formatCommandTokens(
+  tokens: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+): string {
   return tokens
     .map((token) => {
+      if (platform === "win32") {
+        if (token.length === 0 || /[\s"]/.test(token)) {
+          return `"${token.replace(/"/g, '\\"')}"`;
+        }
+        return token;
+      }
       if (token.length === 0 || /[\s"'\\]/.test(token)) {
         return `"${token.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
       }
@@ -228,23 +283,59 @@ function parseDesktopExec(content: string): string | null {
   return formatCommandTokens(commandTokens);
 }
 
+function getEnvPath(env: NodeJS.ProcessEnv): string | undefined {
+  return env.PATH ?? env.Path;
+}
+
+function getWindowsPathExts(env: NodeJS.ProcessEnv): string[] {
+  const raw = env.PATHEXT?.trim();
+  const list = raw
+    ? raw
+        .split(";")
+        .map((ext) => ext.trim().toLowerCase())
+        .filter(Boolean)
+    : [".exe", ".cmd", ".bat", ".com"];
+  return Array.from(new Set(list));
+}
+
 async function resolveExecutable(
   command: string,
-  pathEnv: string | undefined,
+  env: NodeJS.ProcessEnv,
   pathDelimiter: string,
   isExecutable: (filePath: string) => Promise<boolean> | boolean,
+  platform: NodeJS.Platform,
 ): Promise<string | null> {
   if (!command) {
     return null;
   }
-  if (command.includes("/")) {
-    return (await isExecutable(command)) ? command : null;
+  const pathApi = platform === "win32" ? path.win32 : path;
+  const pathEnv = getEnvPath(env);
+  const exts = platform === "win32" ? getWindowsPathExts(env) : [];
+  const hasWinExt =
+    platform === "win32" && /\.[A-Za-z0-9]+$/.test(command);
+
+  const checkWithExts = async (basePath: string): Promise<string | null> => {
+    if (platform !== "win32" || hasWinExt) {
+      return (await isExecutable(basePath)) ? basePath : null;
+    }
+    for (const ext of exts) {
+      const candidate = `${basePath}${ext}`;
+      if (await isExecutable(candidate)) {
+        return candidate;
+      }
+    }
+    return (await isExecutable(basePath)) ? basePath : null;
+  };
+
+  if (command.includes("/") || (platform === "win32" && command.includes("\\"))) {
+    return checkWithExts(command);
   }
+
   const searchDirs = (pathEnv ?? "").split(pathDelimiter).filter(Boolean);
   for (const dir of searchDirs) {
-    const candidate = path.join(dir, command);
-    if (await isExecutable(candidate)) {
-      return candidate;
+    const found = await checkWithExts(pathApi.join(dir, command));
+    if (found) {
+      return found;
     }
   }
   return null;
@@ -255,15 +346,37 @@ async function detectCliPath(
   homeDir: string,
   pathDelimiter: string,
   isExecutable: (filePath: string) => Promise<boolean> | boolean,
+  platform: NodeJS.Platform,
 ): Promise<string | null> {
   const fromPath = await resolveExecutable(
     "opencode",
-    env.PATH,
+    env,
     pathDelimiter,
     isExecutable,
+    platform,
   );
   if (fromPath) {
     return fromPath;
+  }
+
+  if (platform === "win32") {
+    const localAppData =
+      env.LOCALAPPDATA?.trim() || path.win32.join(homeDir, "AppData", "Local");
+    const appData =
+      env.APPDATA?.trim() || path.win32.join(homeDir, "AppData", "Roaming");
+    const winCandidates = [
+      path.win32.join(homeDir, ".opencode", "bin", "opencode.exe"),
+      path.win32.join(localAppData, "Programs", "OpenCode", "opencode.exe"),
+      path.win32.join(localAppData, "opencode", "bin", "opencode.exe"),
+      path.win32.join(appData, "npm", "opencode.cmd"),
+      path.win32.join(homeDir, "scoop", "shims", "opencode.exe"),
+    ];
+    for (const candidate of winCandidates) {
+      if (await isExecutable(candidate)) {
+        return candidate;
+      }
+    }
+    return null;
   }
 
   const candidates = [
@@ -287,15 +400,34 @@ async function detectDesktopCommand(
   isExecutable: (filePath: string) => Promise<boolean> | boolean,
   readDir: (dirPath: string) => Promise<string[]> | string[],
   readFile: (filePath: string) => Promise<string> | string,
+  platform: NodeJS.Platform,
 ): Promise<string | null> {
   const fromPath = await resolveExecutable(
     "opencode-desktop",
-    env.PATH,
+    env,
     pathDelimiter,
     isExecutable,
+    platform,
   );
   if (fromPath) {
     return fromPath;
+  }
+
+  if (platform === "win32") {
+    const localAppData =
+      env.LOCALAPPDATA?.trim() || path.win32.join(homeDir, "AppData", "Local");
+    const programFiles = env.ProgramFiles?.trim() || "C:\\Program Files";
+    const winCandidates = [
+      path.win32.join(localAppData, "Programs", "OpenCode", "OpenCode.exe"),
+      path.win32.join(localAppData, "OpenCode", "OpenCode.exe"),
+      path.win32.join(programFiles, "OpenCode", "OpenCode.exe"),
+    ];
+    for (const candidate of winCandidates) {
+      if (await isExecutable(candidate)) {
+        return formatCommandTokens([candidate], "win32");
+      }
+    }
+    return null;
   }
 
   const xdgDataHome =
@@ -348,30 +480,38 @@ async function detectTerminalCommand(
   env: NodeJS.ProcessEnv,
   pathDelimiter: string,
   isExecutable: (filePath: string) => Promise<boolean> | boolean,
+  platform: NodeJS.Platform,
 ): Promise<string | null> {
   const envTerminal = env.TERMINAL?.trim();
   if (envTerminal) {
-    const tokens = tokenizeCommand(envTerminal);
+    const tokens = tokenizeCommand(envTerminal, platform);
     const bin = tokens[0];
     if (bin) {
       const resolved = await resolveExecutable(
         bin,
-        env.PATH,
+        env,
         pathDelimiter,
         isExecutable,
+        platform,
       );
       if (resolved) {
-        return formatCommandTokens([resolved, ...tokens.slice(1)]);
+        return formatCommandTokens([resolved, ...tokens.slice(1)], platform);
       }
     }
   }
 
-  for (const terminal of KNOWN_TERMINAL_COMMANDS) {
+  const terminals =
+    platform === "win32"
+      ? KNOWN_WINDOWS_TERMINAL_COMMANDS
+      : KNOWN_TERMINAL_COMMANDS;
+
+  for (const terminal of terminals) {
     const resolved = await resolveExecutable(
       terminal,
-      env.PATH,
+      env,
       pathDelimiter,
       isExecutable,
+      platform,
     );
     if (resolved) {
       return resolved;
@@ -383,20 +523,25 @@ async function detectTerminalCommand(
 
 /**
  * Probes the host environment for OpenCode CLI, OpenCode Desktop, and a
- * supported Linux terminal emulator.
+ * supported terminal emulator (Linux or Windows).
  */
 export async function detectOpenCodeInstall(
   deps: ProbeDeps = {},
 ): Promise<DetectedOpenCodeInstall> {
   const env = deps.env ?? process.env;
-  const homeDir = deps.homeDir ?? (env.HOME?.trim() || os.homedir());
-  const pathDelimiter = deps.pathDelimiter ?? path.delimiter;
-  const isExecutable = deps.isExecutable ?? defaultIsExecutable;
+  const platform = deps.platform ?? process.platform;
+  const homeDir =
+    deps.homeDir ??
+    (env.HOME?.trim() || env.USERPROFILE?.trim() || os.homedir());
+  const pathDelimiter =
+    deps.pathDelimiter ?? (platform === "win32" ? ";" : path.delimiter);
+  const isExecutable =
+    deps.isExecutable ?? ((p: string) => defaultIsExecutable(p, platform));
   const readDir = deps.readDir ?? defaultReadDir;
   const readFile = deps.readFile ?? defaultReadFile;
 
   const [cliPath, desktopCommand, terminalCommand] = await Promise.all([
-    detectCliPath(env, homeDir, pathDelimiter, isExecutable),
+    detectCliPath(env, homeDir, pathDelimiter, isExecutable, platform),
     detectDesktopCommand(
       env,
       homeDir,
@@ -404,8 +549,9 @@ export async function detectOpenCodeInstall(
       isExecutable,
       readDir,
       readFile,
+      platform,
     ),
-    detectTerminalCommand(env, pathDelimiter, isExecutable),
+    detectTerminalCommand(env, pathDelimiter, isExecutable, platform),
   ]);
 
   return {

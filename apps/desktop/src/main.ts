@@ -24,6 +24,7 @@ import {
 import {
   type CaptureFrame,
   CaptureError,
+  computeAnchoredWidgetPosition,
   createIpcSocketServer,
   createScreenCaptureProvider,
   createWaylandKeepAboveHelper,
@@ -59,17 +60,24 @@ const PRELOAD_PATH = path.join(import.meta.dirname, "preload.cjs");
 const TRAY_ICON_PATH = path.join(DESKTOP_ROOT, "assets", "tray-icon.png");
 const APP_ICON_PATH = path.join(DESKTOP_ROOT, "assets", "icon.png");
 const CLI_BIN_PATH = path.join(DESKTOP_ROOT, "bin", "tux-select.mjs");
+const MAIN_ENTRY_PATH = path.join(import.meta.dirname, "main.js");
 const UI_INDEX_PATH = path.resolve(
   DESKTOP_ROOT,
   "../../packages/ui/dist/index.html",
 );
 
-// Wayland & desktop portal integration flags MUST be set before app.whenReady().
-if (typeof app.setDesktopName === "function") {
-  app.setDesktopName("dev.dethrandir.TuxSelect.desktop");
+// Platform-specific desktop identity & Wayland flags MUST be set before app.whenReady().
+if (process.platform === "linux") {
+  if (typeof app.setDesktopName === "function") {
+    app.setDesktopName("dev.dethrandir.TuxSelect.desktop");
+  }
+  app.commandLine.appendSwitch("ozone-platform-hint", "auto");
+  app.commandLine.appendSwitch("enable-features", "GlobalShortcutsPortal");
+} else if (process.platform === "win32") {
+  if (typeof app.setAppUserModelId === "function") {
+    app.setAppUserModelId("dev.dethrandir.TuxSelect");
+  }
 }
-app.commandLine.appendSwitch("ozone-platform-hint", "auto");
-app.commandLine.appendSwitch("enable-features", "GlobalShortcutsPortal");
 
 function cropPngWithNativeImage(
   pngBuffer: Buffer,
@@ -289,19 +297,25 @@ async function startDaemon(): Promise<void> {
   const openCodeBridge = new OpenCodeBridge();
   const environment = await detectLinuxEnvironment();
 
-  await ensureDesktopEntry(CLI_BIN_PATH, { iconPath: APP_ICON_PATH }).catch(
-    (err) => {
-      console.warn("[tux-select] Failed to write .desktop entry:", err);
-    },
-  );
+  if (process.platform === "linux") {
+    await ensureDesktopEntry(CLI_BIN_PATH, { iconPath: APP_ICON_PATH }).catch(
+      (err) => {
+        console.warn("[tux-select] Failed to write .desktop entry:", err);
+      },
+    );
+  }
+
+  const autostartOpts = {
+    iconPath: APP_ICON_PATH,
+    electronBinary: process.execPath,
+    mainEntry: MAIN_ENTRY_PATH,
+  };
 
   const initialConfig = await configStore.load();
   if (initialConfig.autostart) {
-    await setAutostart(true, CLI_BIN_PATH, { iconPath: APP_ICON_PATH }).catch(
-      (err) => {
-        console.warn("[tux-select] Failed to ensure autostart entry:", err);
-      },
-    );
+    await setAutostart(true, CLI_BIN_PATH, autostartOpts).catch((err) => {
+      console.warn("[tux-select] Failed to ensure autostart entry:", err);
+    });
   }
 
   let overlayWin: BrowserWindow | null = null;
@@ -311,6 +325,7 @@ async function startDaemon(): Promise<void> {
   let currentOverlayDisplay: Electron.Display | null = null;
   let overlayCompactActive = false;
   let lastCompactSize: { width: number; height: number } | null = null;
+  let lastSelectionAnchor: LogicalRect | LogicalPoint | null = null;
   let trayController: TrayController | null = null;
   let shortcutManager: ShortcutManager | null = null;
   let ipcServer: IpcSocketServer | null = null;
@@ -438,16 +453,29 @@ async function startDaemon(): Promise<void> {
       const { workArea } = display;
 
       const isWayland = environment.sessionType === "wayland";
+      const isWindows = environment.sessionType === "windows";
+      const useCompactWidget = isWayland || isWindows;
       const COMPACT_DEFAULT_WIDTH = 444;
       const COMPACT_DEFAULT_HEIGHT = 240;
 
       if (overlayWin && !overlayWin.isDestroyed()) {
         if (payload.mode === "select") {
-          if (isWayland && overlayCompactActive) {
-            overlayWin.hide();
-            overlayWin.setResizable(true);
-            overlayWin.setSize(workArea.width, workArea.height);
-            overlayWin.setResizable(false);
+          if (useCompactWidget && overlayCompactActive) {
+            if (isWayland) {
+              overlayWin.hide();
+              overlayWin.setResizable(true);
+              overlayWin.setSize(workArea.width, workArea.height);
+              overlayWin.setResizable(false);
+            } else {
+              overlayWin.setResizable(true);
+              overlayWin.setBounds({
+                x: workArea.x,
+                y: workArea.y,
+                width: workArea.width,
+                height: workArea.height,
+              });
+              overlayWin.setResizable(false);
+            }
             overlayCompactActive = false;
             lastCompactSize = null;
           } else {
@@ -483,14 +511,20 @@ async function startDaemon(): Promise<void> {
         return;
       }
 
-      const startCompact = isWayland && payload.mode === "widget";
+      const startCompact = useCompactWidget && payload.mode === "widget";
       const initialWidth = startCompact ? COMPACT_DEFAULT_WIDTH : workArea.width;
       const initialHeight = startCompact
         ? COMPACT_DEFAULT_HEIGHT
         : workArea.height;
+      const initialX = startCompact
+        ? workArea.x + Math.max(0, Math.round((workArea.width - initialWidth) / 2))
+        : workArea.x;
+      const initialY = startCompact
+        ? workArea.y + Math.max(0, Math.round((workArea.height - initialHeight) / 2))
+        : workArea.y;
 
       const win = new BrowserWindow({
-        ...(isWayland ? {} : { x: workArea.x, y: workArea.y }),
+        ...(isWayland ? {} : { x: initialX, y: initialY }),
         title: FLOATING_WIDGET_WINDOW_TITLE,
         width: initialWidth,
         height: initialHeight,
@@ -636,13 +670,17 @@ async function startDaemon(): Promise<void> {
       currentOverlayDisplay = null;
       overlayCompactActive = false;
       lastCompactSize = null;
+      lastSelectionAnchor = null;
       if (win && !win.isDestroyed()) {
         win.destroy();
       }
     },
 
     updateShape(rect: LogicalRect): void {
-      if (environment.sessionType === "wayland") {
+      if (
+        environment.sessionType === "wayland" ||
+        environment.sessionType === "windows"
+      ) {
         const win = overlayWin;
         if (!win || win.isDestroyed()) {
           return;
@@ -659,18 +697,49 @@ async function startDaemon(): Promise<void> {
         );
 
         if (!overlayCompactActive) {
-          // Transitioning from full-screen selection to compact floating widget:
-          // hide -> resize -> show recreates the Wayland xdg_toplevel so KWin/Mutter
-          // shrinks wl_surface.set_input_region to the card bounds and places it cleanly.
           overlayCompactActive = true;
           lastCompactSize = { width: targetW, height: targetH };
-          win.hide();
+          if (environment.sessionType === "wayland") {
+            // Recreate the Wayland xdg_toplevel so KWin/Mutter shrinks
+            // wl_surface.set_input_region to the card bounds and places it cleanly.
+            win.hide();
+            win.setResizable(true);
+            win.setSize(targetW, targetH);
+            win.setResizable(false);
+            win.show();
+            win.focus();
+            void keepAboveHelper.ensurePinned();
+            return;
+          }
+
+          // On Windows, position the compact window directly beside the user's
+          // selection (or cursor) with native always-on-top and zero setShape DPI issues.
+          const anchor = lastSelectionAnchor ?? {
+            x: Math.round(display.workArea.width / 2),
+            y: Math.round(display.workArea.height / 2),
+          };
+          const pos = computeAnchoredWidgetPosition({
+            anchor,
+            widgetSize: { width: targetW, height: targetH },
+            workArea: {
+              x: 0,
+              y: 0,
+              width: display.workArea.width,
+              height: display.workArea.height,
+            },
+            margin: 12,
+          });
           win.setResizable(true);
-          win.setSize(targetW, targetH);
+          win.setBounds({
+            x: display.workArea.x + pos.x,
+            y: display.workArea.y + pos.y,
+            width: targetW,
+            height: targetH,
+          });
           win.setResizable(false);
+          win.setAlwaysOnTop(true, "screen-saver");
           win.show();
           win.focus();
-          void keepAboveHelper.ensurePinned();
           return;
         }
 
@@ -681,6 +750,28 @@ async function startDaemon(): Promise<void> {
           return;
         }
         lastCompactSize = { width: targetW, height: targetH };
+        if (environment.sessionType === "windows") {
+          const cur = win.getBounds();
+          const maxX = Math.max(
+            display.workArea.x,
+            display.workArea.x + display.workArea.width - targetW,
+          );
+          const maxY = Math.max(
+            display.workArea.y,
+            display.workArea.y + display.workArea.height - targetH,
+          );
+          const clampedX = Math.min(Math.max(cur.x, display.workArea.x), maxX);
+          const clampedY = Math.min(Math.max(cur.y, display.workArea.y), maxY);
+          win.setResizable(true);
+          win.setBounds({
+            x: clampedX,
+            y: clampedY,
+            width: targetW,
+            height: targetH,
+          });
+          win.setResizable(false);
+          return;
+        }
         win.setResizable(true);
         win.setSize(targetW, targetH);
         win.setResizable(false);
@@ -691,19 +782,28 @@ async function startDaemon(): Promise<void> {
     },
 
     beginDrag(): void {
-      if (environment.sessionType !== "wayland") {
+      if (
+        environment.sessionType !== "wayland" &&
+        environment.sessionType !== "windows"
+      ) {
         shapeSync?.beginDrag();
       }
     },
 
     endDrag(rect: LogicalRect): void {
-      if (environment.sessionType !== "wayland") {
+      if (
+        environment.sessionType !== "wayland" &&
+        environment.sessionType !== "windows"
+      ) {
         shapeSync?.endDrag(rect);
       }
     },
 
     getWindowMode(): "shaped" | "compact" {
-      return environment.sessionType === "wayland" ? "compact" : "shaped";
+      return environment.sessionType === "wayland" ||
+        environment.sessionType === "windows"
+        ? "compact"
+        : "shaped";
     },
 
     getWorkArea(): LogicalRect {
@@ -809,12 +909,19 @@ async function startDaemon(): Promise<void> {
   );
   ipcMain.handle(
     IPC_CHANNELS.overlayRegionSelected,
-    (_event, rect: LogicalRect) => overlayController.regionSelected(rect),
+    (_event, rect: LogicalRect) => {
+      lastSelectionAnchor = rect;
+      return overlayController.regionSelected(rect);
+    },
   );
   ipcMain.handle(
     IPC_CHANNELS.overlayTypeToSkip,
-    (_event, initialText: string, cursor?: LogicalPoint) =>
-      overlayController.typeToSkip(initialText, cursor),
+    (_event, initialText: string, cursor?: LogicalPoint) => {
+      if (cursor) {
+        lastSelectionAnchor = cursor;
+      }
+      return overlayController.typeToSkip(initialText, cursor);
+    },
   );
   ipcMain.on(IPC_CHANNELS.overlayUpdateShape, (_event, rect: LogicalRect) => {
     overlayController.updateShape(rect);
@@ -879,11 +986,11 @@ async function startDaemon(): Promise<void> {
     async (_event, patch: ConfigPatch): Promise<AppConfig> => {
       const updated = await configStore.save(patch);
       if (patch.autostart !== undefined) {
-        await setAutostart(updated.autostart, CLI_BIN_PATH, {
-          iconPath: APP_ICON_PATH,
-        }).catch((err) => {
-          console.warn("[tux-select] Failed to update autostart:", err);
-        });
+        await setAutostart(updated.autostart, CLI_BIN_PATH, autostartOpts).catch(
+          (err) => {
+            console.warn("[tux-select] Failed to update autostart:", err);
+          },
+        );
       }
       if (patch.shortcut !== undefined) {
         await shortcutManager?.register(updated.shortcut, { forceRebind: true });

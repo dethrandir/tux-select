@@ -34,6 +34,12 @@ function buildCompositorFallbackHint(
   accelerator: string,
   env: LinuxEnvironment,
 ): string {
+  if (env.sessionType === "windows") {
+    const winXHint = /^(super|meta|cmd|command)\+x$/i.test(accelerator)
+      ? " (Win+X is reserved by Windows; try Alt+X or Ctrl+Shift+Space in Settings.)"
+      : " (Another app or Windows may already reserve this shortcut; try Alt+X in Settings.)";
+    return `Global shortcut "${accelerator}" could not be registered on Windows.${winXHint}`;
+  }
   const desktopLabel =
     env.desktop === "other" ? "your Wayland compositor" : env.desktop;
   return [

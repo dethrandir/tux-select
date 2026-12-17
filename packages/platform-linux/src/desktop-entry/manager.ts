@@ -1,16 +1,32 @@
+import { execFile as nodeExecFile } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(nodeExecFile);
 
 export const APP_DESKTOP_ID = "dev.dethrandir.TuxSelect";
+const WIN_RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const WIN_RUN_VALUE_NAME = "TuxSelect";
 
-/** Optional XDG Base Directory and icon overrides for desktop entry and autostart management. */
+export type RegExecFn = (
+  file: string,
+  args: readonly string[],
+) => Promise<{ stdout: string; stderr: string }>;
+
+/** Optional directory, icon, and platform overrides for desktop entry and autostart management. */
 export interface XdgDirs {
   dataHome?: string;
   configHome?: string;
   homeDir?: string;
   env?: NodeJS.ProcessEnv;
   iconPath?: string;
+  platform?: NodeJS.Platform;
+  /** On Windows, launches Electron GUI binary directly to avoid a console window flash on login. */
+  electronBinary?: string | null;
+  mainEntry?: string | null;
+  execReg?: RegExecFn;
 }
 
 const RESERVED_EXEC_CHARS_RE = /[\s"'\\><~|&;$*?#()`]/;
@@ -158,28 +174,76 @@ async function writeDesktopFile(
   await writeFile(filePath, content, { encoding: "utf8", mode: 0o644 });
 }
 
+function buildWindowsRunCommand(execPath: string, dirs?: XdgDirs): string {
+  const quoteWin = (val: string) => `"${val.replace(/"/g, '\\"')}"`;
+  if (dirs?.electronBinary?.trim() && dirs?.mainEntry?.trim()) {
+    return `${quoteWin(dirs.electronBinary.trim())} ${quoteWin(dirs.mainEntry.trim())}`;
+  }
+  return `${quoteWin(execPath.trim())} start`;
+}
+
+function defaultExecReg(
+  file: string,
+  args: readonly string[],
+): Promise<{ stdout: string; stderr: string }> {
+  return execFileAsync(file, [...args], { timeout: 3000, windowsHide: true });
+}
+
 /**
- * Writes `~/.local/share/applications/dev.dethrandir.TuxSelect.desktop` (or the
- * configured `XDG_DATA_HOME` equivalent) and returns the written file path.
+ * Writes `~/.local/share/applications/dev.dethrandir.TuxSelect.desktop` on Linux
+ * (no-op returning `""` on Windows).
  */
 export async function ensureDesktopEntry(
   execPath: string,
   dirs?: XdgDirs,
 ): Promise<string> {
+  const platform = dirs?.platform ?? process.platform;
+  if (platform === "win32") {
+    return "";
+  }
   const filePath = getDesktopEntryPath(dirs);
   await writeDesktopFile(filePath, execPath, dirs?.iconPath);
   return filePath;
 }
 
 /**
- * Enables or disables XDG autostart by writing or removing
- * `~/.config/autostart/dev.dethrandir.TuxSelect.desktop`.
+ * Enables or disables login autostart:
+ * - Linux: `~/.config/autostart/dev.dethrandir.TuxSelect.desktop`
+ * - Windows: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\TuxSelect`
  */
 export async function setAutostart(
   enabled: boolean,
   execPath: string,
   dirs?: XdgDirs,
 ): Promise<boolean> {
+  const platform = dirs?.platform ?? process.platform;
+  if (platform === "win32") {
+    const execReg = dirs?.execReg ?? defaultExecReg;
+    if (!enabled) {
+      await execReg("reg.exe", [
+        "delete",
+        WIN_RUN_KEY,
+        "/v",
+        WIN_RUN_VALUE_NAME,
+        "/f",
+      ]).catch(() => {});
+      return false;
+    }
+    const runCommand = buildWindowsRunCommand(execPath, dirs);
+    await execReg("reg.exe", [
+      "add",
+      WIN_RUN_KEY,
+      "/v",
+      WIN_RUN_VALUE_NAME,
+      "/t",
+      "REG_SZ",
+      "/d",
+      runCommand,
+      "/f",
+    ]);
+    return true;
+  }
+
   const filePath = getAutostartEntryPath(dirs);
 
   if (!enabled) {
@@ -191,8 +255,24 @@ export async function setAutostart(
   return true;
 }
 
-/** Checks whether the XDG autostart entry exists and is not disabled. */
+/** Checks whether login autostart is currently enabled. */
 export async function isAutostartEnabled(dirs?: XdgDirs): Promise<boolean> {
+  const platform = dirs?.platform ?? process.platform;
+  if (platform === "win32") {
+    const execReg = dirs?.execReg ?? defaultExecReg;
+    try {
+      const res = await execReg("reg.exe", [
+        "query",
+        WIN_RUN_KEY,
+        "/v",
+        WIN_RUN_VALUE_NAME,
+      ]);
+      return res.stdout.includes(WIN_RUN_VALUE_NAME);
+    } catch {
+      return false;
+    }
+  }
+
   const filePath = getAutostartEntryPath(dirs);
 
   try {
