@@ -10,10 +10,12 @@ import {
   ConfigStore,
   detectLinuxSandboxStatus,
   getSocketPath,
+  kdeOzoneArgument,
   resolveDaemonLogPath,
   runDoctor,
   sendIpcCommand,
   setAutostart,
+  superviseDaemon,
 } from "../dist/cli-runtime.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -41,6 +43,7 @@ Commands:
 
 Options:
   --foreground          Run daemon attached to this terminal (useful for debugging)
+  --supervised          Keep the Linux login launcher attached and retry daemon failures
   -h, --help            Show this help message
   -v, --version         Show version number`);
 }
@@ -78,7 +81,7 @@ async function readLogTail(logPath, maxLines = 15) {
   }
 }
 
-async function spawnDaemon(extraArgs = [], { foreground = false } = {}) {
+async function spawnDaemon(extraArgs = [], { foreground = false, supervised = false } = {}) {
   const electronBinary = resolveElectronBinary();
   if (!electronBinary) {
     throw new Error("Could not locate Electron binary.");
@@ -90,6 +93,8 @@ async function spawnDaemon(extraArgs = [], { foreground = false } = {}) {
   if (sandboxStatus.needsNoSandboxFallback && !forceSandbox) {
     electronArgs.push("--no-sandbox");
   }
+  const ozoneArg = kdeOzoneArgument(process.platform, process.env);
+  if (ozoneArg) electronArgs.push(ozoneArg);
   electronArgs.push(MAIN_ENTRY, ...extraArgs);
 
   if (foreground) {
@@ -118,6 +123,15 @@ async function spawnDaemon(extraArgs = [], { foreground = false } = {}) {
     logFd = fs.openSync(logPath, "w", 0o600);
   } catch {
     logFd = null;
+  }
+
+  if (supervised) {
+    try {
+      process.exitCode = await superviseDaemon(electronBinary, electronArgs, logFd);
+    } finally {
+      if (logFd !== null) fs.closeSync(logFd);
+    }
+    return;
   }
 
   const child = spawn(electronBinary, electronArgs, {
@@ -195,7 +209,8 @@ async function spawnDaemon(extraArgs = [], { foreground = false } = {}) {
 async function main() {
   const args = process.argv.slice(2);
   const foreground = args.includes("--foreground");
-  const positional = args.filter((a) => a !== "--foreground");
+  const supervised = process.platform === "linux" && args.includes("--supervised");
+  const positional = args.filter((a) => a !== "--foreground" && a !== "--supervised");
   const cmd = positional[0] ?? "start";
 
   if (cmd === "-h" || cmd === "--help" || cmd === "help") {
@@ -243,7 +258,7 @@ async function main() {
     if (alive) {
       return;
     }
-    await spawnDaemon([], { foreground });
+    await spawnDaemon([], { foreground, supervised });
     return;
   }
 

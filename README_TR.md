@@ -84,6 +84,8 @@ Tüm CLI alt komutları:
 - **`Esc`** → ses kaydını iptal et veya pencereyi kapat (aktif turu durdurur)
 - **Terminal simgesi** → oturumu OpenCode CLI veya OpenCode Desktop’a devret
 
+KDE Plasma’nın Wayland oturumunda XWayland varsa Tux Select, seçim sırasında Electron’un yerel Wayland bağlantısının kopmasını önlemek için pencerelerini XWayland üzerinden açar. Kısayol ve ekran yakalama oturumun Wayland portallarını kullanır. Yerel Wayland pencereleriyle başlatmak için `TUX_SELECT_OZONE_PLATFORM=wayland` ayarını kullanabilirsiniz. Linux’ta oturum açılışı başlatıcısı, art arda hata sayısını sınırlayarak beklenmedik kapanışlardan sonra servisi yeniden başlatır.
+
 ---
 
 ## ⌨️ Wayland Pencere Yöneticisi Kısayolları (Sway / i3 / Hyprland)

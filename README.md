@@ -95,6 +95,8 @@ bind = SUPER, X, exec, tux-select trigger
 - **Hyprland / Sway / X11:** Pins or marks the floating widget above other windows automatically.
 - **GNOME (Wayland):** Mutter does not allow client applications to request always-on-top on Wayland; you can still pin the widget manually from GNOME's window menu (`Alt+Space` -> Always on Top).
 
+On KDE Plasma Wayland sessions with XWayland available, Tux Select uses XWayland for its windows to avoid Electron losing its native Wayland connection during selection. Global shortcuts and screen capture still use the Wayland session's portals. Set `TUX_SELECT_OZONE_PLATFORM=wayland` before launching Tux Select to use native Wayland windows. The Linux login launcher restarts the daemon after unexpected exits, with a limit on repeated failures.
+
 ### Ubuntu 24.04+ / AppArmor
 
 On Ubuntu systems with `kernel.apparmor_restrict_unprivileged_userns=1`, Tux Select detects the restriction and launches its local Electron UI with `--no-sandbox` automatically so `npm install -g tux-select` works without root setup.
