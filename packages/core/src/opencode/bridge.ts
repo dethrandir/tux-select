@@ -239,10 +239,14 @@ export class OpenCodeBridge {
 
   async listModels(directory?: string): Promise<ModelInfo[]> {
     const client = await this.requireClient();
-    const res = await client.model.list(
-      directory ? { location: { directory } } : undefined,
-    );
-    return res.data;
+    const scope = directory ? { location: { directory } } : undefined;
+    // A connected service can return before its model catalog is populated.
+    for (const delayMs of [250, 750, 1500]) {
+      const result = await client.model.list(scope).catch(() => null);
+      if (result?.data.length) return result.data;
+      await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+    }
+    return (await client.model.list(scope)).data;
   }
 
   async listAgents(directory?: string): Promise<AgentInfo[]> {

@@ -8,6 +8,7 @@ export function ModelPicker({
   label,
   searchLabel,
   noMatchesLabel,
+  catalogMessage,
   options,
   value,
   onChange,
@@ -15,6 +16,7 @@ export function ModelPicker({
   label: string;
   searchLabel: string;
   noMatchesLabel: string;
+  catalogMessage?: string;
   options: readonly SettingsModelOption[];
   value: string;
   onChange: (key: string) => void;
@@ -127,8 +129,8 @@ export function ModelPicker({
             </li>
           ))}
         </ul>
-        {matches.length === 0 && (
-          <div className="ts-model-empty" role="status">{noMatchesLabel}</div>
+        {(catalogMessage || matches.length === 0) && (
+          <div className="ts-model-empty" role="status">{catalogMessage ?? noMatchesLabel}</div>
         )}
       </div>
     </div>

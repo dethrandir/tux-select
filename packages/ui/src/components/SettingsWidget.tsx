@@ -28,6 +28,12 @@ const LOCALE_LABELS: Record<string, string> = {
   tr: "Türkçe",
 };
 
+const MODEL_STATUS_LABELS = {
+  loading: "settings.opencode.modelsLoading",
+  empty: "settings.opencode.modelsEmpty",
+  error: "settings.opencode.modelsError",
+} as const;
+
 function createBrowserFallbackConfig(): AppConfig {
   return {
     version: 2,
@@ -97,6 +103,8 @@ export function SettingsWidget() {
     null,
   );
   const [models, setModels] = useState<OpenCodeModelOption[]>([]);
+  const [modelStatus, setModelStatus] = useState<"loading" | "ready" | "empty" | "error">("loading");
+  const refreshGeneration = useRef(0);
   const [agents, setAgents] = useState<OpenCodeAgentOption[]>([]);
   const [hasApiKey, setHasApiKey] = useState(false);
   const [apiKeyDraft, setApiKeyDraft] = useState("");
@@ -198,22 +206,33 @@ export function SettingsWidget() {
     if (!bridge) {
       return;
     }
+    const generation = ++refreshGeneration.current;
+    setModelStatus("loading");
     setOpenCodeStatus(null);
     try {
       const status = await bridge.getOpenCodeStatus();
+      if (generation !== refreshGeneration.current) return;
       setOpenCodeStatus(status);
-      if (status.status === "connected") {
-        const [nextModels, nextAgents] = await Promise.all([
-          bridge.listModels().catch(() => []),
-          bridge.listAgents().catch(() => []),
-        ]);
+      if (status.status !== "connected") {
+        setModelStatus("error");
+        return;
+      }
+
+      void bridge.listAgents().then((nextAgents) => {
+        if (generation === refreshGeneration.current) setAgents(nextAgents);
+      }).catch(() => {});
+
+      try {
+        const nextModels = await bridge.listModels();
+        if (generation !== refreshGeneration.current) return;
         setModels(nextModels);
-        setAgents(nextAgents);
-      } else {
-        setModels([]);
-        setAgents([]);
+        setModelStatus(nextModels.some(({ enabled }) => enabled !== false) ? "ready" : "empty");
+      } catch {
+        if (generation === refreshGeneration.current) setModelStatus("error");
       }
     } catch (error) {
+      if (generation !== refreshGeneration.current) return;
+      setModelStatus("error");
       setOpenCodeStatus({
         status: "service_error",
         message: toErrorMessage(error),
@@ -252,6 +271,7 @@ export function SettingsWidget() {
 
     return () => {
       active = false;
+      refreshGeneration.current += 1;
       if (debounceTimerRef.current !== null && typeof window !== "undefined") {
         window.clearTimeout(debounceTimerRef.current);
       }
@@ -462,6 +482,7 @@ export function SettingsWidget() {
                 label={t("settings.opencode.model")}
                 searchLabel={t("settings.opencode.modelSearch")}
                 noMatchesLabel={t("settings.opencode.modelNoMatches")}
+                catalogMessage={modelStatus === "ready" ? undefined : t(MODEL_STATUS_LABELS[modelStatus])}
                 options={modelOptions}
                 value={form.opencodeModelKey}
                 onChange={(value) => updateForm(
