@@ -6,6 +6,7 @@ export {
   setAutostart,
 } from "@tux-select/platform-linux";
 export { runDoctor } from "./doctor.js";
+export { kdeOzoneArgument, superviseDaemon } from "./linux-launch.js";
 export {
   buildAppArmorProfile,
   detectLinuxSandboxStatus,

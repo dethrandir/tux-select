@@ -96,7 +96,11 @@ function formatDesktopExecArg(arg: string): string {
   return withEscapedPercent;
 }
 
-function buildDesktopEntryContent(execPath: string, iconPath?: string): string {
+function buildDesktopEntryContent(
+  execPath: string,
+  iconPath?: string,
+  supervised = false,
+): string {
   const normalized = execPath.trim();
   if (normalized.length === 0 || /[\r\n\0]/.test(execPath)) {
     throw new Error("execPath must be a non-empty single-line executable path");
@@ -112,7 +116,7 @@ function buildDesktopEntryContent(execPath: string, iconPath?: string): string {
     "Type=Application",
     "Name=Tux Select",
     "Comment=Linux desktop AI overlay powered by OpenCode",
-    `Exec=${formatDesktopExecArg(normalized)} start`,
+    `Exec=${formatDesktopExecArg(normalized)} start${supervised ? " --supervised" : ""}`,
   ];
   if (normalizedIcon) {
     lines.push(`Icon=${normalizedIcon}`);
@@ -168,8 +172,9 @@ async function writeDesktopFile(
   filePath: string,
   execPath: string,
   iconPath?: string,
+  supervised = false,
 ): Promise<void> {
-  const content = buildDesktopEntryContent(execPath, iconPath);
+  const content = buildDesktopEntryContent(execPath, iconPath, supervised);
   await mkdir(path.dirname(filePath), { recursive: true });
   await writeFile(filePath, content, { encoding: "utf8", mode: 0o644 });
 }
@@ -251,7 +256,7 @@ export async function setAutostart(
     return false;
   }
 
-  await writeDesktopFile(filePath, execPath, dirs?.iconPath);
+  await writeDesktopFile(filePath, execPath, dirs?.iconPath, platform === "linux");
   return true;
 }
 

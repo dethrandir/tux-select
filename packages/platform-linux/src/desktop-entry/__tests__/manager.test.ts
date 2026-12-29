@@ -121,7 +121,7 @@ describe("desktop-entry manager", () => {
     expect(content).toContain("Type=Application");
     expect(content).toContain("Name=Tux Select");
     expect(content).toContain(`StartupWMClass=${APP_DESKTOP_ID}`);
-    expect(content).toContain('Exec="/home/user/My Bin/tux-select" start');
+    expect(content).toContain('Exec="/home/user/My Bin/tux-select" start --supervised\n');
     expect(content).toContain("Terminal=false");
 
     const disabled = await setAutostart(false, "", dirs);

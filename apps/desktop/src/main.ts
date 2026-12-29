@@ -296,6 +296,9 @@ async function startDaemon(): Promise<void> {
   const secretStore = createSecretStore({ safeStorage });
   const openCodeBridge = new OpenCodeBridge();
   const environment = await detectLinuxEnvironment();
+  const nativeWaylandWindows =
+    environment.sessionType === "wayland" &&
+    app.commandLine.getSwitchValue("ozone-platform") !== "x11";
 
   if (process.platform === "linux") {
     await ensureDesktopEntry(CLI_BIN_PATH, { iconPath: APP_ICON_PATH }).catch(
@@ -371,7 +374,7 @@ async function startDaemon(): Promise<void> {
       // On Wayland multi-monitor before the overlay is mapped, defer monitor
       // cropping until window.open() discovers the compositor's actual output.
       if (
-        environment.sessionType === "wayland" &&
+        nativeWaylandWindows &&
         allDisplays.length > 1 &&
         !currentOverlayDisplay
       ) {
@@ -461,7 +464,7 @@ async function startDaemon(): Promise<void> {
       if (overlayWin && !overlayWin.isDestroyed()) {
         if (payload.mode === "select") {
           if (useCompactWidget && overlayCompactActive) {
-            if (isWayland) {
+            if (nativeWaylandWindows) {
               overlayWin.hide();
               overlayWin.setResizable(true);
               overlayWin.setSize(workArea.width, workArea.height);
@@ -484,11 +487,11 @@ async function startDaemon(): Promise<void> {
         }
         overlayWin.show();
         overlayWin.focus();
-        if (isWayland && payload.mode === "select") {
+        if (nativeWaylandWindows && payload.mode === "select") {
           const actualDisplay = await resolveActualWaylandDisplay(
             overlayWin,
             display,
-            isWayland,
+            nativeWaylandWindows,
           );
           currentOverlayDisplay = actualDisplay;
           if (!overlayWin.isDestroyed() && !overlayCompactActive) {
@@ -524,7 +527,7 @@ async function startDaemon(): Promise<void> {
         : workArea.y;
 
       const win = new BrowserWindow({
-        ...(isWayland ? {} : { x: initialX, y: initialY }),
+        ...(nativeWaylandWindows ? {} : { x: initialX, y: initialY }),
         title: FLOATING_WIDGET_WINDOW_TITLE,
         width: initialWidth,
         height: initialHeight,
@@ -605,7 +608,7 @@ async function startDaemon(): Promise<void> {
               const actualDisplay = await resolveActualWaylandDisplay(
                 win,
                 display,
-                isWayland,
+                nativeWaylandWindows,
               );
               currentOverlayDisplay = actualDisplay;
               if (!win.isDestroyed() && !overlayCompactActive) {
