@@ -236,6 +236,30 @@ function createHarness(configOverrides: Partial<AppConfig> = {}): Harness {
 }
 
 describe("OverlayController", () => {
+  it.each(["selector", "widget"])("uses the activation display after resetting an existing %s", async (mode) => {
+    const h = createHarness();
+    await h.controller.trigger();
+    if (mode === "widget") {
+      await h.controller.regionSelected({ x: 50, y: 60, width: 200, height: 150 });
+    }
+
+    let scaleFactor = 1;
+    h.windowAdapter.getScaleFactor = () => scaleFactor;
+    h.windowAdapter.getWorkArea = () => ({ x: 0, y: 0, width: scaleFactor * 960, height: 1080 });
+    h.windowAdapter.close = () => {
+      scaleFactor = 1;
+      h.windowAdapter.closeMock();
+    };
+    h.windowAdapter.hideForCapture = async () => { scaleFactor = 1; };
+
+    await h.controller.trigger(() => { scaleFactor = 2; });
+
+    expect(h.captureProvider.captureActiveMonitor).toHaveBeenLastCalledWith(
+      expect.objectContaining({ scaleFactor: 2 }),
+    );
+    expect(h.openedPayloads.at(-1)?.workArea.width).toBe(1920);
+  });
+
   it("re-triggering while widget is open preserves active session and attaches the new screenshot to the next follow-up", async () => {
     const h = createHarness();
 

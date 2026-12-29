@@ -1037,6 +1037,93 @@ body,
   color: var(--text-muted);
 }
 
+.ts-model-trigger {
+  anchor-name: --settings-model-trigger;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: start;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.ts-model-trigger span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ts-model-chevron {
+  flex: 0 0 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.ts-model-popover {
+  position: fixed;
+  position-anchor: --settings-model-trigger;
+  inset: auto;
+  top: anchor(bottom);
+  right: anchor(right);
+  width: 245px;
+  width: anchor-size(width);
+  margin: 6px 0 0;
+  max-height: min(265px, calc(100dvh - 20px));
+  position-try-fallbacks: flip-block;
+  padding: 7px;
+  border: 1px solid var(--glass-border-strong);
+  border-radius: 12px;
+  background: var(--panel-bg);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-float);
+  backdrop-filter: var(--glass-blur);
+  -webkit-app-region: no-drag;
+}
+
+.ts-model-popover:popover-open {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ts-model-popover .ts-input {
+  flex-shrink: 0;
+}
+
+.ts-model-results {
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ts-model-option {
+  border-radius: 7px;
+  padding: 7px 9px;
+  overflow-wrap: anywhere;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.ts-model-option[aria-selected="true"] {
+  color: var(--accent);
+}
+
+.ts-model-option:hover,
+.ts-model-option.is-active {
+  background: var(--glass-bg);
+}
+
+.ts-model-empty {
+  padding: 5px 9px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
 .ts-input-mono {
   font-family: var(--font-mono);
   font-size: 12px;

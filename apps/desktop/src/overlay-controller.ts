@@ -352,7 +352,7 @@ export class OverlayController {
    * the active session and captures a fresh screenshot to attach to the existing
    * conversation instead of resetting it.
    */
-  async trigger(): Promise<void> {
+  async trigger(prepareDisplay?: () => void): Promise<void> {
     const attachToExistingWidget =
       this.deps.window.isOpen() && this.overlayMode === "widget";
 
@@ -375,6 +375,9 @@ export class OverlayController {
         if (gen !== this.operationGeneration) {
           return;
         }
+      }
+      prepareDisplay?.();
+      if (config.capture.freezeOnTrigger) {
         try {
           const frame = await this.captureScreen(config);
           if (gen !== this.operationGeneration) {
@@ -447,6 +450,7 @@ export class OverlayController {
       return;
     }
 
+    prepareDisplay?.();
     let capturedRawFrame: CaptureFrame | null = null;
     let frozenFrameDataUrl: string | null = null;
     const deferFrameAlignment = Boolean(this.deps.window.alignCapturedFrame);

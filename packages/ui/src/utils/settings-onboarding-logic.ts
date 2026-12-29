@@ -117,6 +117,48 @@ export function getModelOptionId(option: OpenCodeModelOption): string {
   return option.modelID?.trim() || option.id;
 }
 
+export interface SettingsModelOption {
+  key: string;
+  label: string;
+}
+
+/** Keeps the configured model available when OpenCode omits it. */
+export function getSettingsModelOptions(
+  models: readonly OpenCodeModelOption[],
+  selectedKey: string,
+): SettingsModelOption[] {
+  const labels = new Map<string, string>();
+  for (const model of models) {
+    const id = getModelOptionId(model);
+    const key = encodeModelOptionKey(model.providerID, id);
+    if ((model.enabled === false && key !== selectedKey) || labels.has(key)) continue;
+    labels.set(key, `${model.name || id} (${model.providerID})`);
+  }
+
+  const options = Array.from(labels, ([key, label]) => ({ key, label }));
+  if (!labels.has(selectedKey)) {
+    const selected = decodeModelOptionKey(selectedKey);
+    if (selected) {
+      options.unshift({ key: selectedKey, label: `${selected.id} (${selected.providerID})` });
+    }
+  }
+  return options;
+}
+
+/** Filters by display name, provider, and raw model ID without changing the configured value. */
+export function filterSettingsModelOptions(
+  options: readonly SettingsModelOption[],
+  search: string,
+): readonly SettingsModelOption[] {
+  const query = search.trim().toLowerCase();
+  if (!query) return options;
+  const terms = query.split(/\s+/);
+  return options.filter(({ key, label }) => {
+    const searchable = `${label} ${key.replace(MODEL_KEY_SEPARATOR, " ")}`.toLowerCase();
+    return terms.every((term) => searchable.includes(term));
+  });
+}
+
 /** Computes the active onboarding steps, skipping irrelevant environment steps. */
 export function computeOnboardingSteps(
   detectedInstall: DetectedOpenCodeInstall | null,

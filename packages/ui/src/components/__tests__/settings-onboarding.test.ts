@@ -7,9 +7,36 @@ import {
   createSettingsFormState,
   decodeModelOptionKey,
   encodeModelOptionKey,
+  filterSettingsModelOptions,
   getOpenCodeStatusFeedback,
+  getSettingsModelOptions,
   needsWaylandShortcutHint,
 } from "../../utils/settings-onboarding-logic.js";
+
+describe("settings model search", () => {
+  const claudeKey = encodeModelOptionKey("anthropic", "claude-sonnet-4-5");
+  const gptKey = encodeModelOptionKey("openai", "gpt-5.2");
+  const models = [
+    { id: "display-id", modelID: "claude-sonnet-4-5", providerID: "anthropic", name: "Claude Sonnet" },
+    { id: "gpt-5.2", providerID: "openai", name: "GPT 5.2" },
+  ];
+
+  it("matches names, raw IDs, and providers without including unrelated selections", () => {
+    const options = getSettingsModelOptions(models, gptKey);
+    for (const search of ["  SONNET  ", "claude-sonnet-4-5", "anthropic sonnet"]) {
+      expect(filterSettingsModelOptions(options, search).map(({ key }) => key))
+        .toEqual([claudeKey]);
+    }
+    expect(filterSettingsModelOptions(options, "OpenAI").map(({ key }) => key))
+      .toEqual([gptKey]);
+  });
+
+  it("reports no matches while retaining a configured model missing from the list", () => {
+    const options = getSettingsModelOptions(models.slice(1), claudeKey);
+    expect(filterSettingsModelOptions(options, "no match")).toEqual([]);
+    expect(options.find(({ key }) => key === claudeKey)?.label).toBe("claude-sonnet-4-5 (anthropic)");
+  });
+});
 
 describe("onboarding step logic", () => {
   it("includes all 3 steps when OpenCode choice is needed and session is Wayland", () => {

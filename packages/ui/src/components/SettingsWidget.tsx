@@ -15,12 +15,11 @@ import {
   buildSettingsConfigPatch,
   clampGlassOpacity,
   createSettingsFormState,
-  decodeModelOptionKey,
-  encodeModelOptionKey,
-  getModelOptionId,
   getOpenCodeStatusFeedback,
+  getSettingsModelOptions,
   type SettingsFormState,
 } from "../utils/settings-onboarding-logic.js";
+import { ModelPicker } from "./ModelPicker.js";
 
 type SettingsTabId = "opencode" | "capture" | "appearance" | "voice";
 
@@ -346,35 +345,13 @@ export function SettingsWidget() {
 
   const statusFeedback = getOpenCodeStatusFeedback(openCodeStatus, t);
 
-  const selectableModels = useMemo(() => {
-    const seen = new Set<string>();
-    const list: Array<{ key: string; label: string }> = [];
-    for (const model of models) {
-      const id = getModelOptionId(model);
-      const key = encodeModelOptionKey(model.providerID, id);
-      if (model.enabled === false && key !== form.opencodeModelKey) {
-        continue;
-      }
-      if (seen.has(key)) {
-        continue;
-      }
-      seen.add(key);
-      list.push({
-        key,
-        label: model.name ? `${model.name} (${model.providerID})` : `${id} (${model.providerID})`,
-      });
-    }
-    if (form.opencodeModelKey && !seen.has(form.opencodeModelKey)) {
-      const decoded = decodeModelOptionKey(form.opencodeModelKey);
-      if (decoded) {
-        list.unshift({
-          key: form.opencodeModelKey,
-          label: `${decoded.id} (${decoded.providerID})`,
-        });
-      }
-    }
-    return list;
-  }, [form.opencodeModelKey, models]);
+  const modelOptions = useMemo(
+    () => [
+      { key: "", label: t("settings.opencode.modelAuto") },
+      ...getSettingsModelOptions(models, form.opencodeModelKey),
+    ],
+    [form.opencodeModelKey, models, t],
+  );
 
   const selectableAgents = useMemo(() => {
     const seen = new Set<string>();
@@ -481,30 +458,17 @@ export function SettingsWidget() {
                 </div>
               ) : null}
 
-              <div className="ts-field-row">
-                <label className="ts-field-label" htmlFor="ts-oc-model">
-                  {t("settings.opencode.model")}
-                </label>
-                <select
-                  id="ts-oc-model"
-                  className="ts-select"
-                  value={form.opencodeModelKey}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    updateForm(
-                      (prev) => ({ ...prev, opencodeModelKey: value }),
-                      true,
-                    );
-                  }}
-                >
-                  <option value="">{t("settings.opencode.modelAuto")}</option>
-                  {selectableModels.map((opt) => (
-                    <option key={opt.key} value={opt.key}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <ModelPicker
+                label={t("settings.opencode.model")}
+                searchLabel={t("settings.opencode.modelSearch")}
+                noMatchesLabel={t("settings.opencode.modelNoMatches")}
+                options={modelOptions}
+                value={form.opencodeModelKey}
+                onChange={(value) => updateForm(
+                  (prev) => ({ ...prev, opencodeModelKey: value }),
+                  true,
+                )}
+              />
 
               <div className="ts-field-row">
                 <label className="ts-field-label" htmlFor="ts-oc-agent">

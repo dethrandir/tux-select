@@ -47,6 +47,8 @@ export const tr = {
   "settings.opencode.serviceError": "Erişilemiyor",
   "settings.opencode.model": "Model",
   "settings.opencode.modelAuto": "OpenCode varsayılanı",
+  "settings.opencode.modelSearch": "Model ara",
+  "settings.opencode.modelNoMatches": "Eşleşen model yok",
   "settings.opencode.agent": "Ajan",
   "settings.opencode.agentAuto": "OpenCode varsayılanı",
   "settings.opencode.workspaceDir": "Çalışma dizini",

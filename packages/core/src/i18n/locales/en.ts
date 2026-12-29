@@ -45,6 +45,8 @@ export const en = {
   "settings.opencode.serviceError": "Unavailable",
   "settings.opencode.model": "Model",
   "settings.opencode.modelAuto": "OpenCode default",
+  "settings.opencode.modelSearch": "Search models",
+  "settings.opencode.modelNoMatches": "No matching models",
   "settings.opencode.agent": "Agent",
   "settings.opencode.agentAuto": "OpenCode default",
   "settings.opencode.workspaceDir": "Workspace",
