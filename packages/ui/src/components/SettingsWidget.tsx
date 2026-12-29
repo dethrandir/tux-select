@@ -15,10 +15,8 @@ import {
   buildSettingsConfigPatch,
   clampGlassOpacity,
   createSettingsFormState,
-  decodeModelOptionKey,
-  encodeModelOptionKey,
-  getModelOptionId,
   getOpenCodeStatusFeedback,
+  getSettingsModelOptions,
   type SettingsFormState,
 } from "../utils/settings-onboarding-logic.js";
 
@@ -98,6 +96,7 @@ export function SettingsWidget() {
     null,
   );
   const [models, setModels] = useState<OpenCodeModelOption[]>([]);
+  const [modelSearch, setModelSearch] = useState("");
   const [agents, setAgents] = useState<OpenCodeAgentOption[]>([]);
   const [hasApiKey, setHasApiKey] = useState(false);
   const [apiKeyDraft, setApiKeyDraft] = useState("");
@@ -346,35 +345,10 @@ export function SettingsWidget() {
 
   const statusFeedback = getOpenCodeStatusFeedback(openCodeStatus, t);
 
-  const selectableModels = useMemo(() => {
-    const seen = new Set<string>();
-    const list: Array<{ key: string; label: string }> = [];
-    for (const model of models) {
-      const id = getModelOptionId(model);
-      const key = encodeModelOptionKey(model.providerID, id);
-      if (model.enabled === false && key !== form.opencodeModelKey) {
-        continue;
-      }
-      if (seen.has(key)) {
-        continue;
-      }
-      seen.add(key);
-      list.push({
-        key,
-        label: model.name ? `${model.name} (${model.providerID})` : `${id} (${model.providerID})`,
-      });
-    }
-    if (form.opencodeModelKey && !seen.has(form.opencodeModelKey)) {
-      const decoded = decodeModelOptionKey(form.opencodeModelKey);
-      if (decoded) {
-        list.unshift({
-          key: form.opencodeModelKey,
-          label: `${decoded.id} (${decoded.providerID})`,
-        });
-      }
-    }
-    return list;
-  }, [form.opencodeModelKey, models]);
+  const modelOptions = useMemo(
+    () => getSettingsModelOptions(models, form.opencodeModelKey, modelSearch),
+    [form.opencodeModelKey, models, modelSearch],
+  );
 
   const selectableAgents = useMemo(() => {
     const seen = new Set<string>();
@@ -485,25 +459,49 @@ export function SettingsWidget() {
                 <label className="ts-field-label" htmlFor="ts-oc-model">
                   {t("settings.opencode.model")}
                 </label>
-                <select
-                  id="ts-oc-model"
-                  className="ts-select"
-                  value={form.opencodeModelKey}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    updateForm(
-                      (prev) => ({ ...prev, opencodeModelKey: value }),
-                      true,
-                    );
-                  }}
-                >
-                  <option value="">{t("settings.opencode.modelAuto")}</option>
-                  {selectableModels.map((opt) => (
-                    <option key={opt.key} value={opt.key}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                <div className="ts-field-col ts-model-picker">
+                  <input
+                    type="search"
+                    className="ts-input"
+                    aria-label={t("settings.opencode.modelSearch")}
+                    aria-controls="ts-oc-model"
+                    placeholder={t("settings.opencode.modelSearch")}
+                    value={modelSearch}
+                    onChange={(event) => setModelSearch(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape" && modelSearch) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setModelSearch("");
+                      }
+                    }}
+                  />
+                  <select
+                    id="ts-oc-model"
+                    className="ts-select"
+                    value={form.opencodeModelKey}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      updateForm(
+                        (prev) => ({ ...prev, opencodeModelKey: value }),
+                        true,
+                      );
+                      setModelSearch("");
+                    }}
+                  >
+                    <option value="">{t("settings.opencode.modelAuto")}</option>
+                    {modelOptions.options.map((opt) => (
+                      <option key={opt.key} value={opt.key}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  {modelSearch.trim() && !modelOptions.hasMatches ? (
+                    <span className="ts-inline-hint" role="status">
+                      {t("settings.opencode.modelNoMatches")}
+                    </span>
+                  ) : null}
+                </div>
               </div>
 
               <div className="ts-field-row">

@@ -52,6 +52,7 @@ import {
   type OverlayWindowAdapter,
 } from "./overlay-controller.js";
 import { createSecretStore } from "./secret-store.js";
+import { getKdeActiveOutputPosition } from "./settings-display.js";
 import { createShortcutManager, type ShortcutManager } from "./shortcuts.js";
 import { createTrayController, type TrayController } from "./tray.js";
 
@@ -389,15 +390,35 @@ async function startDaemon(): Promise<void> {
     },
   };
 
-  const openSettingsWindow = () => {
+  const openSettingsWindow = (
+    display = nativeWaylandWindows ? null : getActiveDisplay(),
+  ) => {
+    const workArea = display?.workArea;
+    const width = Math.min(560, workArea?.width ?? 560);
+    const height = Math.min(540, workArea?.height ?? 540);
+    const bounds = workArea && {
+      x: workArea.x + Math.round((workArea.width - width) / 2),
+      y: workArea.y + Math.round((workArea.height - height) / 2),
+      width,
+      height,
+    };
+
     if (settingsWin && !settingsWin.isDestroyed()) {
+      if (settingsWin.isMinimized()) settingsWin.restore();
+      if (
+        display && bounds &&
+        screen.getDisplayMatching(settingsWin.getBounds()).id !== display.id
+      ) {
+        settingsWin.setBounds(bounds);
+      }
       settingsWin.focus();
       return;
     }
 
     const win = new BrowserWindow({
-      width: 560,
-      height: 540,
+      width,
+      height,
+      ...bounds,
       frame: false,
       transparent: true,
       backgroundColor: "#00000000",
@@ -418,6 +439,31 @@ async function startDaemon(): Promise<void> {
       }
     });
     void win.loadFile(UI_INDEX_PATH, { query: { view: "settings" } });
+  };
+
+  const openSettingsFromWindow = (sourceWindow: BrowserWindow | null) => {
+    openSettingsWindow(!nativeWaylandWindows && sourceWindow
+      ? screen.getDisplayMatching(sourceWindow.getBounds())
+      : undefined);
+  };
+
+  const openSettingsFromTray = async () => {
+    const fallbackDisplay = nativeWaylandWindows ? null : getActiveDisplay();
+    if (
+      x11Windows && environment.sessionType === "wayland" &&
+      environment.desktop === "kde" && screen.getAllDisplays().length > 1
+    ) {
+      const origin = await getKdeActiveOutputPosition();
+      if (origin) {
+        const display = screen.getAllDisplays().find(({ bounds }) =>
+          bounds.x === origin.x && bounds.y === origin.y);
+        if (display) {
+          openSettingsWindow(display);
+          return;
+        }
+      }
+    }
+    openSettingsWindow(fallbackDisplay);
   };
 
   const openOnboardingWindow = () => {
@@ -910,7 +956,7 @@ async function startDaemon(): Promise<void> {
     onStateChange: ({ lastSessionId }) => {
       trayController?.update({ lastSessionId });
     },
-    onOpenSettings: openSettingsWindow,
+    onOpenSettings: () => openSettingsFromWindow(overlayWin),
     copyText: (text) => {
       clipboard.writeText(text);
     },
@@ -965,8 +1011,8 @@ async function startDaemon(): Promise<void> {
     overlayController.dismiss();
   });
 
-  ipcMain.handle(IPC_CHANNELS.appOpenSettings, () => {
-    openSettingsWindow();
+  ipcMain.handle(IPC_CHANNELS.appOpenSettings, (event) => {
+    openSettingsFromWindow(BrowserWindow.fromWebContents(event.sender));
   });
   ipcMain.handle(IPC_CHANNELS.appCopyText, (_event, text: string) => {
     overlayController.copyText(text);
@@ -1116,7 +1162,7 @@ async function startDaemon(): Promise<void> {
       });
     },
     onOpenSettings: () => {
-      openSettingsWindow();
+      void openSettingsFromTray();
     },
     onQuit: () => {
       app.quit();
