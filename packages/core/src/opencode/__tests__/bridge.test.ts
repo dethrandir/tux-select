@@ -629,4 +629,21 @@ describe("OpenCodeBridge", () => {
     expect(providers).toHaveLength(1);
     expect(providers[0]?.id).toBe("anthropic");
   });
+
+  it("retries a transient model error and empty catalog in the same workspace", async () => {
+    vi.useFakeTimers();
+    try {
+      const { client, spies } = createMockClient();
+      spies.listModels.mockRejectedValueOnce(new Error("Service still starting"));
+      spies.listModels.mockResolvedValueOnce({ location: { directory: "/home/test" }, data: [] });
+      const bridge = new OpenCodeBridge({ service: createMockService(), makeClient: () => client });
+      await bridge.ensureConnected();
+      const result = bridge.listModels("/home/test");
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(await result).toHaveLength(1);
+      expect(spies.listModels.mock.calls).toEqual(Array(3).fill([{ location: { directory: "/home/test" } }]));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
