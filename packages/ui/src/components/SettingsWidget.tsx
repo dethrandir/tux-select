@@ -19,6 +19,7 @@ import {
   getSettingsModelOptions,
   type SettingsFormState,
 } from "../utils/settings-onboarding-logic.js";
+import { ModelPicker } from "./ModelPicker.js";
 
 type SettingsTabId = "opencode" | "capture" | "appearance" | "voice";
 
@@ -96,7 +97,6 @@ export function SettingsWidget() {
     null,
   );
   const [models, setModels] = useState<OpenCodeModelOption[]>([]);
-  const [modelSearch, setModelSearch] = useState("");
   const [agents, setAgents] = useState<OpenCodeAgentOption[]>([]);
   const [hasApiKey, setHasApiKey] = useState(false);
   const [apiKeyDraft, setApiKeyDraft] = useState("");
@@ -346,8 +346,11 @@ export function SettingsWidget() {
   const statusFeedback = getOpenCodeStatusFeedback(openCodeStatus, t);
 
   const modelOptions = useMemo(
-    () => getSettingsModelOptions(models, form.opencodeModelKey, modelSearch),
-    [form.opencodeModelKey, models, modelSearch],
+    () => [
+      { key: "", label: t("settings.opencode.modelAuto") },
+      ...getSettingsModelOptions(models, form.opencodeModelKey),
+    ],
+    [form.opencodeModelKey, models, t],
   );
 
   const selectableAgents = useMemo(() => {
@@ -455,54 +458,17 @@ export function SettingsWidget() {
                 </div>
               ) : null}
 
-              <div className="ts-field-row">
-                <label className="ts-field-label" htmlFor="ts-oc-model">
-                  {t("settings.opencode.model")}
-                </label>
-                <div className="ts-field-col ts-model-picker">
-                  <input
-                    type="search"
-                    className="ts-input"
-                    aria-label={t("settings.opencode.modelSearch")}
-                    aria-controls="ts-oc-model"
-                    placeholder={t("settings.opencode.modelSearch")}
-                    value={modelSearch}
-                    onChange={(event) => setModelSearch(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Escape" && modelSearch) {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        setModelSearch("");
-                      }
-                    }}
-                  />
-                  <select
-                    id="ts-oc-model"
-                    className="ts-select"
-                    value={form.opencodeModelKey}
-                    onChange={(event) => {
-                      const value = event.target.value;
-                      updateForm(
-                        (prev) => ({ ...prev, opencodeModelKey: value }),
-                        true,
-                      );
-                      setModelSearch("");
-                    }}
-                  >
-                    <option value="">{t("settings.opencode.modelAuto")}</option>
-                    {modelOptions.options.map((opt) => (
-                      <option key={opt.key} value={opt.key}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                  {modelSearch.trim() && !modelOptions.hasMatches ? (
-                    <span className="ts-inline-hint" role="status">
-                      {t("settings.opencode.modelNoMatches")}
-                    </span>
-                  ) : null}
-                </div>
-              </div>
+              <ModelPicker
+                label={t("settings.opencode.model")}
+                searchLabel={t("settings.opencode.modelSearch")}
+                noMatchesLabel={t("settings.opencode.modelNoMatches")}
+                options={modelOptions}
+                value={form.opencodeModelKey}
+                onChange={(value) => updateForm(
+                  (prev) => ({ ...prev, opencodeModelKey: value }),
+                  true,
+                )}
+              />
 
               <div className="ts-field-row">
                 <label className="ts-field-label" htmlFor="ts-oc-agent">

@@ -7,6 +7,7 @@ import {
   createSettingsFormState,
   decodeModelOptionKey,
   encodeModelOptionKey,
+  filterSettingsModelOptions,
   getOpenCodeStatusFeedback,
   getSettingsModelOptions,
   needsWaylandShortcutHint,
@@ -20,21 +21,20 @@ describe("settings model search", () => {
     { id: "gpt-5.2", providerID: "openai", name: "GPT 5.2" },
   ];
 
-  it("matches names, raw IDs, and providers without changing the selected model", () => {
+  it("matches names, raw IDs, and providers without including unrelated selections", () => {
+    const options = getSettingsModelOptions(models, gptKey);
     for (const search of ["  SONNET  ", "claude-sonnet-4-5", "anthropic sonnet"]) {
-      const result = getSettingsModelOptions(models, gptKey, search);
-      expect(result.hasMatches).toBe(true);
-      expect(result.options.map(({ key }) => key)).toEqual([claudeKey, gptKey]);
+      expect(filterSettingsModelOptions(options, search).map(({ key }) => key))
+        .toEqual([claudeKey]);
     }
-    expect(getSettingsModelOptions(models, "", "OpenAI").options.map(({ key }) => key))
+    expect(filterSettingsModelOptions(options, "OpenAI").map(({ key }) => key))
       .toEqual([gptKey]);
   });
 
   it("reports no matches while retaining a configured model missing from the list", () => {
-    expect(getSettingsModelOptions(models.slice(1), claudeKey, "no match")).toEqual({
-      hasMatches: false,
-      options: [{ key: claudeKey, label: "claude-sonnet-4-5 (anthropic)" }],
-    });
+    const options = getSettingsModelOptions(models.slice(1), claudeKey);
+    expect(filterSettingsModelOptions(options, "no match")).toEqual([]);
+    expect(options.find(({ key }) => key === claudeKey)?.label).toBe("claude-sonnet-4-5 (anthropic)");
   });
 });
 
