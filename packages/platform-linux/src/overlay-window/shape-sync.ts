@@ -3,6 +3,7 @@ import type { LogicalRect } from "../capture/types.js";
 /** Minimal Electron `BrowserWindow.setShape` surface required by `ShapeSyncController`. */
 export interface ShapeTarget {
   setShape(rects: LogicalRect[]): void;
+  getFullSurface?(): LogicalRect;
 }
 
 function roundInt(value: number): number {
@@ -65,9 +66,9 @@ export class ShapeSyncController {
     this.commitShape([roundRect(rect)]);
   }
 
-  /** Resets the shape to the full surface `[]` while dragging on the overlay. */
+  /** Resets the shape to the full surface while dragging on the overlay. */
   beginDrag(): void {
-    this.commitShape([]);
+    this.resetFullSurface();
   }
 
   /** Restores the shape to `[roundedRect]` when a drag completes. */
@@ -75,9 +76,10 @@ export class ShapeSyncController {
     this.applyWidgetRect(rect);
   }
 
-  /** Resets the shape to the full surface `[]`. */
+  /** Resets the shape to the full surface, using explicit bounds if required. */
   resetFullSurface(): void {
-    this.commitShape([]);
+    const bounds = this.target.getFullSurface?.();
+    this.commitShape(bounds ? [roundRect(bounds)] : []);
   }
 
   private commitShape(nextRects: LogicalRect[]): void {
