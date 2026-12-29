@@ -296,9 +296,13 @@ async function startDaemon(): Promise<void> {
   const secretStore = createSecretStore({ safeStorage });
   const openCodeBridge = new OpenCodeBridge();
   const environment = await detectLinuxEnvironment();
+  const ozonePlatform = app.commandLine.getSwitchValue("ozone-platform");
   const nativeWaylandWindows =
-    environment.sessionType === "wayland" &&
-    app.commandLine.getSwitchValue("ozone-platform") !== "x11";
+    environment.sessionType === "wayland" && ozonePlatform !== "x11";
+  const x11Windows =
+    process.platform === "linux" &&
+    (ozonePlatform === "x11" ||
+      (environment.sessionType === "x11" && ozonePlatform !== "wayland"));
 
   if (process.platform === "linux") {
     await ensureDesktopEntry(CLI_BIN_PATH, { iconPath: APP_ICON_PATH }).catch(
@@ -481,9 +485,8 @@ async function startDaemon(): Promise<void> {
             }
             overlayCompactActive = false;
             lastCompactSize = null;
-          } else {
-            shapeSync?.resetFullSurface();
           }
+          shapeSync?.resetFullSurface();
         }
         overlayWin.show();
         overlayWin.focus();
@@ -564,6 +567,13 @@ async function startDaemon(): Promise<void> {
         ? { width: initialWidth, height: initialHeight }
         : null;
       shapeSync = new ShapeSyncController({
+        // An empty shape can make transparent X11/XWayland windows invisible.
+        getFullSurface: x11Windows
+          ? () => {
+            const { width, height } = win.getBounds();
+            return { x: 0, y: 0, width, height };
+          }
+          : undefined,
         setShape: (rects) => {
           if (!win.isDestroyed()) {
             win.setShape(rects);

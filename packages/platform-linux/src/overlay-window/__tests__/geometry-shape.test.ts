@@ -217,4 +217,31 @@ describe("ShapeSyncController", () => {
     ).toThrow(RangeError);
     expect(setShape).not.toHaveBeenCalled();
   });
+
+  it("uses the current explicit full-window rectangle for X11 shape resets", () => {
+    const setShape = vi.fn<(rects: LogicalRect[]) => void>();
+    let width = 1920;
+    const controller = new ShapeSyncController({
+      setShape,
+      getFullSurface: () => ({ x: 0, y: 0, width, height: 1080 }),
+    });
+
+    controller.resetFullSurface();
+    controller.resetFullSurface();
+    expect(setShape).toHaveBeenCalledExactlyOnceWith([
+      { x: 0, y: 0, width: 1920, height: 1080 },
+    ]);
+
+    controller.applyWidgetRect({ x: 30, y: 20, width: 300, height: 200 });
+    controller.beginDrag();
+    expect(setShape).toHaveBeenLastCalledWith([
+      { x: 0, y: 0, width: 1920, height: 1080 },
+    ]);
+
+    width = 2560;
+    controller.resetFullSurface();
+    expect(setShape).toHaveBeenLastCalledWith([
+      { x: 0, y: 0, width: 2560, height: 1080 },
+    ]);
+  });
 });
