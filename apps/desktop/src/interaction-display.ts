@@ -4,7 +4,7 @@ import type { LogicalPoint } from "@tux-select/platform-linux";
 
 const execFile = promisify(nodeExecFile);
 
-/** XWayland can report a stale pointer while the KDE panel owns the cursor. */
+/** XWayland can report a stale pointer while a native Wayland surface has focus. */
 export async function getKdeActiveOutputPosition(): Promise<LogicalPoint | null> {
   try {
     const options = { timeout: 750 };

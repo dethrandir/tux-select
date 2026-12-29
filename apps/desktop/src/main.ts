@@ -40,6 +40,7 @@ import {
   setAutostart,
   ShapeSyncController,
 } from "@tux-select/platform-linux";
+import { getKdeActiveOutputPosition } from "./interaction-display.js";
 import {
   IPC_CHANNELS,
   type OpenCodeAgentOption,
@@ -52,7 +53,6 @@ import {
   type OverlayWindowAdapter,
 } from "./overlay-controller.js";
 import { createSecretStore } from "./secret-store.js";
-import { getKdeActiveOutputPosition } from "./settings-display.js";
 import { createShortcutManager, type ShortcutManager } from "./shortcuts.js";
 import { createTrayController, type TrayController } from "./tray.js";
 
@@ -447,23 +447,22 @@ async function startDaemon(): Promise<void> {
       : undefined);
   };
 
-  const openSettingsFromTray = async () => {
-    const fallbackDisplay = nativeWaylandWindows ? null : getActiveDisplay();
+  const resolveKdeXWaylandDisplay = async (): Promise<Electron.Display | undefined> => {
     if (
       x11Windows && environment.sessionType === "wayland" &&
       environment.desktop === "kde" && screen.getAllDisplays().length > 1
     ) {
       const origin = await getKdeActiveOutputPosition();
       if (origin) {
-        const display = screen.getAllDisplays().find(({ bounds }) =>
+        return screen.getAllDisplays().find(({ bounds }) =>
           bounds.x === origin.x && bounds.y === origin.y);
-        if (display) {
-          openSettingsWindow(display);
-          return;
-        }
       }
     }
-    openSettingsWindow(fallbackDisplay);
+  };
+
+  const openSettingsFromTray = async () => {
+    const fallbackDisplay = nativeWaylandWindows ? null : getActiveDisplay();
+    openSettingsWindow(await resolveKdeXWaylandDisplay() ?? fallbackDisplay);
   };
 
   const openOnboardingWindow = () => {
@@ -513,25 +512,18 @@ async function startDaemon(): Promise<void> {
 
       if (overlayWin && !overlayWin.isDestroyed()) {
         if (payload.mode === "select") {
-          if (useCompactWidget && overlayCompactActive) {
-            if (nativeWaylandWindows) {
-              overlayWin.hide();
-              overlayWin.setResizable(true);
-              overlayWin.setSize(workArea.width, workArea.height);
-              overlayWin.setResizable(false);
-            } else {
-              overlayWin.setResizable(true);
-              overlayWin.setBounds({
-                x: workArea.x,
-                y: workArea.y,
-                width: workArea.width,
-                height: workArea.height,
-              });
-              overlayWin.setResizable(false);
-            }
-            overlayCompactActive = false;
-            lastCompactSize = null;
+          if (!nativeWaylandWindows) {
+            overlayWin.setResizable(true);
+            overlayWin.setBounds(workArea);
+            overlayWin.setResizable(false);
+          } else if (overlayCompactActive) {
+            overlayWin.hide();
+            overlayWin.setResizable(true);
+            overlayWin.setSize(workArea.width, workArea.height);
+            overlayWin.setResizable(false);
           }
+          overlayCompactActive = false;
+          lastCompactSize = null;
           shapeSync?.resetFullSurface();
         }
         overlayWin.show();
@@ -889,7 +881,7 @@ async function startDaemon(): Promise<void> {
     },
 
     async hideForCapture(): Promise<void> {
-      currentOverlayDisplay = null;
+      if (nativeWaylandWindows) currentOverlayDisplay = null;
       if (overlayWin && !overlayWin.isDestroyed()) {
         overlayWin.hide();
         await new Promise((resolve) => setTimeout(resolve, 60));
@@ -1137,10 +1129,21 @@ async function startDaemon(): Promise<void> {
     }
   });
 
+  let latestTrigger = 0;
   const safeTrigger = () => {
-    void overlayController.trigger().catch((err) => {
-      console.error("[tux-select] trigger failed:", err);
-    });
+    const request = ++latestTrigger;
+    const fallbackDisplay = nativeWaylandWindows ? null : getActiveDisplay();
+    void resolveKdeXWaylandDisplay()
+      .then((kwinDisplay) => {
+        if (request !== latestTrigger) return;
+        const display = kwinDisplay ?? fallbackDisplay;
+        return overlayController.trigger(display ? () => {
+          currentOverlayDisplay = display;
+        } : undefined);
+      })
+      .catch((err) => {
+        console.error("[tux-select] trigger failed:", err);
+      });
   };
 
   // Tray & Shortcuts & IPC Socket
